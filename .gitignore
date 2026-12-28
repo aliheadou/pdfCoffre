@@ -1,0 +1,7 @@
+# Fabriqué
+build/
+livraison/
+
+# Documents de travail, gardés seulement en local
+CLAUDE.md
+docs/

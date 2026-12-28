@@ -1,0 +1,25 @@
+pdfcoffre (0.2.0) noble; urgency=medium
+
+  * Fenêtre en deux (icône en haut à gauche, Maj+V, « Ouvrir à côté », ou un
+    onglet tiré vers le bas) : deux côtés, chacun avec ses onglets, pour lire
+    ensemble des fichiers différents.
+  * Un onglet se glisse d'un côté à l'autre. Le même fichier peut être ouvert
+    plusieurs fois, chaque onglet à sa page.
+  * La fenêtre en deux, annulée puis reprise, retrouve l'autre côté.
+  * « Reprendre » retrouve aussi les sommaires masqués.
+  * Corrigé : plantage possible en fermant un onglet après avoir changé la
+    taille de la fenêtre.
+  * Corrigé : un PDF qui finit de s'ouvrir derrière un autre onglet ne prend
+    plus le clavier.
+  * Corrigé : blocage possible quand un PDF court tient tout juste dans la
+    hauteur de la fenêtre.
+  * Corrigé : plantage très rare en quittant, quand un dossier vient de changer.
+
+ -- Al <al@localhost>  Mon, 28 Dec 2026 18:04:24 +0100
+
+pdfcoffre (0.1.0) noble; urgency=medium
+
+  * Première version : lecteur PDF, coffres, accueil, mode sombre, double vue,
+    markdown avec les liens d'Obsidian, équations LaTeX.
+
+ -- Al <al@localhost>  Sun, 27 Dec 2026 01:51:55 +0100

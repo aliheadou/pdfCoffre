@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=pdfCoffre
+GenericName=PDF Library
+GenericName[fr]=Bibliothèque de PDF
+Comment=Read PDF files organised in vaults
+Comment[fr]=Lire des PDF organisés en coffres
+Exec=pdfcoffre %F
+Icon=pdfcoffre
+Terminal=false
+Categories=Qt;Office;Viewer;
+Keywords=PDF;markdown;books;reader;
+Keywords[fr]=PDF;markdown;livres;articles;coffre;lecteur;
+MimeType=application/pdf;
+StartupNotify=false
+StartupWMClass=pdfCoffre

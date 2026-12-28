@@ -1,0 +1,33 @@
+\documentclass[a4paper]{book}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[french]{babel}
+\usepackage[pdftitle={Document principal}]{hyperref}
+\begin{document}
+\frontmatter
+\chapter{Avant-propos}
+Texte liminaire. Voir le chapitre~\ref{ch:deux}.
+\mainmatter
+\chapter{Premier chapitre}
+\section{Une section}
+Le mot rayonnement apparaît ici. Réflectance et atmosphère.
+
+Lien interne : \hyperref[ch:deux]{vers le chapitre deux}.
+
+Lien web : \href{https://example.org/page}{site}.
+
+Lien vers une page : \href{annexe été à 2.pdf#page=3}{annexe page trois}.
+
+Lien vers une destination : \href{annexe été à 2.pdf#section.2}{annexe section deux}.
+
+Lien relatif : \href{sous dossier/../absent.pdf}{fichier absent}.
+
+Lien lancé : \href{run:annexe été à 2.pdf}{annexe lancée}.
+\newpage
+Page suivante, encore du rayonnement.
+\chapter{Deuxième chapitre}
+\label{ch:deux}
+\section{Autre section}
+Fin du document, avec le mot rayonnement et RAYONNEMENT.
+\end{document}

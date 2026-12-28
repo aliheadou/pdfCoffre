@@ -1,0 +1,9 @@
+#!/usr/bin/make -f
+# Mêmes options que la compilation ordinaire, sans optimisation à l'édition de liens.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all optimize=-lto
+
+%:
+	dh $@ --buildsystem=cmake
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DCMAKE_BUILD_TYPE=RelWithDebInfo
