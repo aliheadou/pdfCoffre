@@ -100,3 +100,8 @@ void Session::oublier(const QString &coffre)
         o[u"coffres"] = coffres;
     });
 }
+
+void Session::oublierFenetres()
+{
+    Reglages::modifier(FICHIER, [](QJsonObject &o) { o[u"fenetres"] = QJsonArray(); });
+}

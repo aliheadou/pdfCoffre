@@ -210,12 +210,12 @@ private slots:
             for (auto *e : a->menu()->actions())
                 tout += e->text() + u'\n';
         }
-        QCOMPARE(noms, (QStringList{"Fichier", "Édition", "Affichage", "Déplacement", "Coffre", "Onglets"}));
+        QCOMPARE(noms, (QStringList{"Fichier", "Édition", "Affichage", "Déplacement", "Coffre", "Onglets", "Aide"}));
         for (const char *t : {"W", "F", "A", "+  ou  Ctrl++", "-  ou  Ctrl+-", "Ctrl+0", "D", "O", "C", "Ctrl+Gauche", "Ctrl+Droite", "Ctrl+I", "V", "F9", "F8", "F11", "Échap",
                               "N  ou  Ctrl+Page suivante", "P  ou  Ctrl+Page précédente", "Maj+Page suivante", "Maj+Page précédente", "Ctrl+L", "Alt+Gauche  ou  Alt+P",
                               "Alt+Droite  ou  Alt+N", "H", "J", "K", "L", "Espace  ou  Page suivante", "Retour arrière  ou  Maj+Espace  ou  Page précédente",
                               "Début  ou  Ctrl+Début", "Fin  ou  Ctrl+Fin", "Ctrl+F  ou  /", "Ctrl+G  ou  F3", "Ctrl+Maj+G  ou  Maj+F3", "Ctrl+C", "Ctrl+Maj+F", "F5", "Ctrl+R",
-                              "Ctrl+O", "Ctrl+W", "Ctrl+Tab", "Ctrl+Maj+Tab", "Alt+Maj+Gauche", "Alt+Maj+Droite", "Alt+Début", "Ctrl+Q"})
+                              "Ctrl+O", "Ctrl+S", "Ctrl+P", "Alt+Entrée", "Ctrl+A", "Ctrl+Maj+T", "F1", "Ctrl+W", "Ctrl+Tab", "Ctrl+Maj+Tab", "Alt+Maj+Gauche", "Alt+Maj+Droite", "Alt+Début", "Ctrl+Q"})
             QVERIFY2(tout.contains(u'\t' + QString::fromUtf8(t) + u'\n'), t);
         QVERIFY(!tout.contains("ce PDF"));
         // Aucune touche en double, qui ne ferait plus rien.
@@ -225,7 +225,6 @@ private slots:
                 QVERIFY2(!vues.contains(k.toString()), qPrintable(k.toString()));
                 vues << k.toString();
             }
-        QVERIFY(!vues.contains("F1"));
     }
 
     // Les entrées agissent, et suivent ce qui est affiché.
@@ -243,9 +242,9 @@ private slots:
         QCOMPARE(v->mode(), PdfVue::PageEntiere);
         QVERIFY(entree(f, "Affichage", "Page entière")->isChecked() && !entree(f, "Affichage", "Largeur de la page")->isChecked());
         entree(f, "Affichage", "Largeur de la page")->trigger();
-        entree(f, "Affichage", "Deux pages")->trigger();
-        QVERIFY(v->deuxPages() && entree(f, "Affichage", "Deux pages")->isChecked());
-        entree(f, "Affichage", "Deux pages")->trigger();
+        entree(f, "Affichage", "Page double")->trigger();
+        QVERIFY(v->deuxPages() && entree(f, "Affichage", "Page double")->isChecked());
+        entree(f, "Affichage", "Page double")->trigger();
         entree(f, "Déplacement", "Page suivante")->trigger();
         QCOMPARE(v->pageCourante(), 1);
         entree(f, "Déplacement", "Première page")->trigger();
@@ -314,7 +313,8 @@ private slots:
         auto *v = o->vue();
         const QPoint vide(5, 5);
         const QStringList communs{"Chercher\tCtrl+F", "- Revenir en arrière\tAlt+Gauche", "- Avancer\tAlt+Droite", "x Sommaire\tF9", "|"};
-        const QStringList propres{"Double vue\tV", "x Largeur de la page\tW", "Page entière\tF", "Deux pages côte à côte\tD", "Inverser les pages\tCtrl+I", "|",
+        const QStringList propres{"Document scindé\tV", "x Largeur de la page\tW", "Page entière\tF", "Page double\tD", "- Pages impaires à gauche\tO",
+                                  "Inverser la couleur des pages\tCtrl+I", "|",
                                   "Ouvrir le dossier qui contient le fichier"};
         QTRY_VERIFY(o->sommaireMontre());
         QTest::qWait(100);
@@ -360,21 +360,22 @@ private slots:
         QCOMPARE(f.adresses, QStringList{"https://example.org/page"});
         clicDroit(v->viewport(), fichier, "Copier le lien");
         QCOMPARE(QApplication::clipboard()->text(), QString(DONNEES "/annexe été à 2.pdf"));
-        QCOMPARE(clicDroit(v->viewport(), interne, "Ouvrir le lien").mid(0, 3), (QStringList{"Ouvrir le lien", "- Copier le lien", "|"}));
+        QCOMPARE(clicDroit(v->viewport(), interne, "Ouvrir le lien").mid(0, 5),
+                 (QStringList{"Ouvrir le lien", "Ouvrir à côté\tClic molette", "Ouvrir dans un nouvel onglet", "- Copier le lien", "|"}));
         QVERIFY(clicDroit(v->viewport(), vide).contains("Revenir en arrière\tAlt+Gauche")); // il y a où revenir
 
         v->definirMode(PdfVue::Largeur);
-        // Double vue : le menu agit sur la moitié où l'on clique.
-        clicDroit(v->viewport(), vide, "Double vue");
+        // Document scindé : le menu agit sur la moitié où l'on clique.
+        clicDroit(v->viewport(), vide, "Document scindé");
         QVERIFY(o->doubleVue());
         QTest::qWait(300);
         for (const int i : {0, 1}) {
-            clicDroit(o->moitie(i)->viewport(), vide, i ? "Page entière" : "Deux pages");
+            clicDroit(o->moitie(i)->viewport(), vide, i ? "Page entière" : "Page double");
             QCOMPARE(o->moitieActive(), i);
         }
         QVERIFY(o->moitie(0)->deuxPages() && !o->moitie(1)->deuxPages());
         QVERIFY(o->moitie(0)->mode() == PdfVue::Largeur && o->moitie(1)->mode() == PdfVue::PageEntiere);
-        QVERIFY(clicDroit(o->moitie(0)->viewport(), vide, "Double vue").contains("x Double vue\tV"));
+        QVERIFY(clicDroit(o->moitie(0)->viewport(), vide, "Document scindé").contains("x Document scindé\tV"));
         QVERIFY(!o->doubleVue() && o->vue()->deuxPages()); // reste celle où l'on a cliqué
     }
 

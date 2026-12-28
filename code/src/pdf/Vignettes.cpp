@@ -16,12 +16,15 @@ constexpr Reglage REGLAGES[]{{{300, 400}, 400, 1, "/vignettes"}, {{96, 128}, 600
 const QString SOURCE = QStringLiteral("source"); // taille et date du PDF, dans le PNG
 const QString PAGES = QStringLiteral("pages");
 
+QMutex s_dossiers;     // écrire une image, ou les effacer toutes
+int s_effacements = 0; // une image commencée avant un effacement n'est pas gardée
+
 QString dossier(Vignettes::Format f) { return Reglages::dossier() + QLatin1String(REGLAGES[f].dossier); }
 } // namespace
 
 Vignettes::Vignettes(QObject *parent, Format format) : QObject(parent), m_format(format)
 {
-    PdfTravail::reglerMessages();
+    PdfTravail::preparerPoppler();
     m_fils.setMaxThreadCount(2);
     m_fils.setThreadPriority(QThread::LowPriority);
 }
@@ -50,6 +53,14 @@ void Vignettes::abandonner()
     m_jeton = std::make_shared<std::atomic_bool>(false);
 }
 
+void Vignettes::effacer()
+{
+    QMutexLocker l(&s_dossiers);
+    ++s_effacements;
+    for (const Format f : {Grande, Petite})
+        QDir(dossier(f)).removeRecursively();
+}
+
 QString Vignettes::fichier(const QString &pdf, Format format)
 {
     const QFileInfo f(pdf);
@@ -65,6 +76,7 @@ QImage Vignettes::obtenir(const QString &pdf, Format format, std::atomic_bool &s
         return {};
     const QString source = QStringLiteral("%1/%2").arg(f.size()).arg(f.lastModified().toMSecsSinceEpoch());
     const QString ici = fichier(pdf, format);
+    const int effacements = [] { QMutexLocker l(&s_dossiers); return s_effacements; }();
     if (const QImage gardee(ici); !gardee.isNull() && gardee.text(SOURCE) == source)
         return gardee;
 
@@ -89,6 +101,9 @@ QImage Vignettes::obtenir(const QString &pdf, Format format, std::atomic_bool &s
         return {};
     image.setText(SOURCE, source);
     image.setText(PAGES, QString::number(doc->numPages()));
+    QMutexLocker l(&s_dossiers);
+    if (effacements != s_effacements)
+        return image;
     QDir().mkpath(dossier(format));
     QSaveFile s(ici);
     if (s.open(QIODevice::WriteOnly) && image.save(&s, "PNG"))
@@ -99,11 +114,9 @@ QImage Vignettes::obtenir(const QString &pdf, Format format, std::atomic_bool &s
     return image;
 }
 
-// Les plus anciennes sont effacées ; elles seront refaites au besoin.
+// Les plus anciennes sont effacées ; elles seront refaites au besoin. s_dossiers est verrouillé.
 void Vignettes::nettoyer(Format format)
 {
-    static QMutex verrou;
-    QMutexLocker l(&verrou);
     const int garder = REGLAGES[format].max;
     const auto tout = QDir(dossier(format)).entryInfoList({QStringLiteral("*.png")}, QDir::Files, QDir::Time);
     if (tout.size() <= garder)

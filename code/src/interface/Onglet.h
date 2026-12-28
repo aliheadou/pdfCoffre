@@ -4,6 +4,15 @@
 #include <QWidget>
 #include <functional>
 
+class QMenu;
+
+// Ce que l'on peut faire d'un lien au clic droit ; une fonction vide : impossible.
+struct ActionsLien {
+    std::function<void()> suivre, copier;
+    std::function<void()> enFace, dansOnglet; // seulement vers un autre endroit du même PDF
+    void remplir(QMenu *menu, QObject *contexte) const;
+};
+
 // Un fichier ouvert dans une fenêtre : un PDF (OngletPdf) ou un markdown
 // (OngletMarkdown). La fenêtre ne connaît que ce qu'ils ont en commun.
 class Onglet : public QWidget
@@ -15,14 +24,15 @@ public:
     QString chemin() const { return m_chemin; }
     virtual void definirChemin(const QString &chemin) = 0; // le fichier a été déplacé
     virtual void charger() = 0;   // sans effet la seconde fois
+    virtual bool estCharge() const = 0;
     virtual void recharger() = 0; // relit le fichier, même s'il paraît inchangé
     virtual void consulter() = 0; // l'utilisateur le regarde
     virtual void prendreClavier() = 0;
     virtual void enregistrerPosition() = 0;
     virtual void masquerOutils(bool oui) = 0; // plein écran
-    // Dans une fenêtre en deux. actif : il est du côté actif ; sinon, il ne prend
+    // Dans une fenêtre scindée. actif : il est du côté actif ; sinon, il ne prend
     // pas le clavier de lui-même. trait : laisser en haut la place du trait orange
-    // d'une double vue, pour que les outils des deux côtés soient alignés.
+    // d'un document scindé, pour que les outils des deux côtés soient alignés.
     virtual void definirCote(bool actif, bool trait) = 0;
     static constexpr int HAUT_TRAIT = 3;
     // La place qu'il lui faut : ses pages côte à côte, et la largeur du sommaire.
@@ -49,11 +59,16 @@ public:
     virtual void ouvrirRecherche() = 0;
     virtual bool fermerRecherche() = 0; // faux si elle n'était pas ouverte
     virtual void resultat(bool avant) = 0;
+    // Va à un endroit trouvé en cherchant dans tout le coffre, et y surligne les
+    // termes ; attend d'être lu si besoin. page : voir Passage.
+    virtual void montrerPassage(const QString &recherche, const QStringList &termes, int page) = 0;
 
     virtual void basculerSommaire() = 0;
     virtual bool aSommaire() const = 0;
     virtual bool sommaireMontre() const = 0;
     virtual bool aSelection() const = 0; // du texte à copier
+    virtual void toutSelectionner() = 0;
+    virtual void montrerProprietes() = 0;
     virtual void zoomer(bool plus) = 0;
     virtual void tailleReelle() = 0;
     virtual void defiler(int dx, int dy) = 0;
@@ -63,8 +78,7 @@ public:
     static QString texteFil(const QString &chemin, const QString &remarque = {});
 
 signals:
-    // Clic droit dans la vue ; sur un lien, comment le suivre et le copier (vide : rien à copier).
-    void menuDemande(const QPoint &ecran, const std::function<void()> &suivreLien, const std::function<void()> &copierLien);
+    void menuDemande(const QPoint &ecran, const ActionsLien &lien); // clic droit dans la vue ; sans « suivre » : pas sur un lien
     void etatChange(); // à retenir pour « Reprendre »
     void endroitChange();
 

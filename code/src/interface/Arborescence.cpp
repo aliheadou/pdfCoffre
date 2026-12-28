@@ -2,6 +2,7 @@
 #include "Bande.h"
 #include "Icones.h"
 #include "ListeArbre.h"
+#include "reglages/Fichier.h"
 #include <QActionGroup>
 #include <QClipboard>
 #include <QCollator>
@@ -19,14 +20,16 @@
 #include <QStackedWidget>
 #include <QToolButton>
 #include <QTreeWidget>
+#include <QTreeWidgetItemIterator>
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace {
 constexpr int MAX_TROUVES = 500;
 constexpr int DELAI = 700; // ms avant de retirer un fichier disparu
 constexpr int PEU = 200;   // éléments insérés un par un, sans tout retrier
-enum { RoleChemin = Qt::UserRole };
+enum { RoleChemin = Qt::UserRole, RoleRang, RolePassage, RoleSuite }; // des trois derniers : rang du fichier et du passage dans m_passages ; suite à demander
 enum Page { Vide, Arbre, Trouves };
 
 const QCollator &ordre()
@@ -79,14 +82,34 @@ public:
     QHash<QString, QDeadlineTimer> disparus;
 };
 
-Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new Explorateur(this))
+Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new Explorateur(this)), m_textes(new Textes(this))
 {
     m_filtre = new QLineEdit(this);
     m_filtre->addAction(icone("chercher"), QLineEdit::LeadingPosition);
     m_filtre->setTextMargins(-3, 0, 0, 0);
-    m_filtre->setPlaceholderText(tr("Filtrer les fichiers"));
-    m_filtre->setToolTip(tr("Cherche dans les noms de fichiers de tout le coffre (Ctrl+Maj+F)"));
     m_filtre->setClearButtonEnabled(true);
+    const auto choix = [this](const QString &texte, const QString &aide, Recherche ou) {
+        auto *b = new QToolButton(this);
+        b->setText(texte);
+        b->setToolTip(aide);
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        b->setFocusPolicy(Qt::NoFocus);
+        b->setFixedHeight(26);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        connect(b, &QToolButton::clicked, this, [this, ou] {
+            chercherDans(ou);
+            m_filtre->setFocus();
+        });
+        return b;
+    };
+    m_bNoms = choix(tr("Noms"), tr("Cherche dans les noms de fichiers de tout le coffre (Ctrl+Maj+F)"), Noms);
+    m_bTextes = choix(tr("Textes"), tr("Cherche dans le texte des PDF et des markdown de tout le coffre (Ctrl+Alt+F)"), DansLesTextes);
+    m_lecture = new QLabel(this);
+    m_lecture->setContentsMargins(14, 0, 8, 4);
+    m_lecture->setForegroundRole(QPalette::PlaceholderText);
+    m_lecture->setToolTip(tr("Chaque fichier est lu une fois, puis seulement s'il change."));
+    m_lecture->hide();
     m_bTri = boutonOutil("trier", tr("Tri et affichage"), this);
     m_bTri->setPopupMode(QToolButton::InstantPopup);
     m_bReplier = boutonOutil("replier", tr("Tout replier"), this);
@@ -133,10 +156,10 @@ Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new
     m_arbre->setExpandsOnDoubleClick(false);
     m_trouves = new ListeArbre(ListeArbre::Fichiers, this);
     m_trouves->setRootIsDecorated(false);
-    m_trouves->setUniformRowHeights(true);
     m_bilan = new QLabel(this);
     m_bilan->setContentsMargins(14, 2, 8, 2);
     m_bilan->setForegroundRole(QPalette::PlaceholderText);
+    m_bilan->setWordWrap(true);
     auto *trouves = new QWidget(this);
     auto *lt = new QVBoxLayout(trouves);
     lt->setContentsMargins(0, 0, 0, 0);
@@ -180,6 +203,11 @@ Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new
     haut->addWidget(m_filtre, 1);
     haut->addWidget(m_bTri);
     haut->addWidget(m_bReplier);
+    auto *ou = new QHBoxLayout;
+    ou->setContentsMargins(8, 0, 8, 6);
+    ou->setSpacing(4);
+    ou->addWidget(m_bNoms);
+    ou->addWidget(m_bTextes);
     auto *bas = new QHBoxLayout;
     bas->setContentsMargins(4, 9, 12, 9);
     m_bActualiser = boutonOutil("actualiser", tr("Actualiser : relit les dossiers du coffre et annonce les changements (F5)"), this);
@@ -191,6 +219,8 @@ Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new
     l->setContentsMargins(0, 0, 0, 0);
     l->setSpacing(0);
     l->addLayout(haut);
+    l->addLayout(ou);
+    l->addWidget(m_lecture);
     l->addWidget(m_pile, 1);
     l->addWidget(Bande::filet(this));
     l->addLayout(bas);
@@ -218,6 +248,18 @@ Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new
         m_resultats += nouveaux;
         m_fini = fini;
         montrerTrouves();
+    });
+    connect(m_textes, &Textes::resultats, this, &Arborescence::recevoirTextes);
+    connect(m_textes, &Textes::suite, this, [this](int numero, const QString &fichier, int debut, const QVector<Passage> &p) {
+        for (FichierTrouve &f : m_passages.trouves)
+            if (numero == m_repondu && f.fichier.chemin == fichier && f.passages.size() == debut) {
+                f.passages += p;
+                montrerPassages();
+            }
+    });
+    connect(m_textes, &Textes::avancement, this, [this](int lus, int total) {
+        m_lecture->setText(tr("Lecture des textes : %1 sur %2").arg(lus).arg(total));
+        m_lecture->setVisible(m_ou == DansLesTextes && lus < total);
     });
     connect(m_arbre, &QTreeWidget::itemExpanded, this, [this](QTreeWidgetItem *i) {
         demander(static_cast<Element *>(i));
@@ -266,6 +308,7 @@ Arborescence::Arborescence(QWidget *parent) : QWidget(parent), m_explorateur(new
         if (!a->currentItem())
             a->setCurrentItem(a->topLevelItem(0));
     });
+    chercherDans(Noms);
     definirCoffre({});
 }
 
@@ -273,7 +316,8 @@ Arborescence::~Arborescence()
 {
     if (m_veille)
         Veilleur::instance().suivre(this, {}, {});
-    delete m_explorateur; // avant les éléments qui reçoivent ses résultats
+    delete m_explorateur; // avant les éléments qui reçoivent leurs résultats
+    delete m_textes;
 }
 
 void Arborescence::definirCoffre(const Coffre &c)
@@ -281,10 +325,14 @@ void Arborescence::definirCoffre(const Coffre &c)
     m_coffre = c;
     const bool ouvert = !c.id.isEmpty();
     renommer(ouvert ? c.nom : tr("Coffres"));
-    for (QWidget *w : std::initializer_list<QWidget *>{m_filtre, m_bTri, m_bReplier, m_bActualiser})
+    for (QWidget *w : std::initializer_list<QWidget *>{m_filtre, m_bTri, m_bReplier, m_bActualiser, m_bNoms, m_bTextes})
         w->setEnabled(ouvert);
     m_choisi.clear();
     m_filtre->clear();
+    m_textes->definirRacines(c.dossiers);
+    m_lecture->hide();
+    m_ou = Noms;
+    chercherDans(Noms);
     relire();
     m_pile->setCurrentIndex(ouvert ? Arbre : Vide);
 }
@@ -341,7 +389,7 @@ void Arborescence::appliquerActualisation()
     for (Element *e : std::as_const(m_dossiers))
         if (e->isExpanded() || !e->parent())
             demander(e);
-    m_relire = true;
+    m_relire = m_relireTextes = true;
     if (!m_filtre->text().trimmed().isEmpty())
         filtrer();
 }
@@ -614,8 +662,16 @@ void Arborescence::activer(QTreeWidgetItem *i)
     if (!(i->flags() & Qt::ItemIsEnabled))
         return;
     if (i->treeWidget() == m_trouves) {
-        m_choisi = i->data(0, RoleChemin).toString();
-        emit fichierChoisi(m_choisi);
+        const QString chemin = i->data(0, RoleChemin).toString();
+        if (chemin.isEmpty())
+            return i->setExpanded(!i->isExpanded());
+        if (i->data(0, RoleSuite).isValid())
+            return m_textes->demanderSuite(m_repondu, chemin, i->data(0, RoleSuite).toInt());
+        m_choisi = chemin;
+        if (const Passage *p = passage(i))
+            emit passageChoisi(chemin, m_filtre->text().trimmed(), *p, false);
+        else
+            emit fichierChoisi(chemin);
         return;
     }
     m_aReveler.clear();
@@ -719,15 +775,19 @@ void Arborescence::menuElement(QTreeWidget *arbre, const QPoint &p)
         return;
     const auto *e = arbre == m_arbre ? static_cast<Element *>(i) : nullptr;
     const QString chemin = i->data(0, RoleChemin).toString();
+    if (chemin.isEmpty() || i->data(0, RoleSuite).isValid())
+        return;
+    const std::optional<Passage> trouve = passage(i) ? std::optional(*passage(i)) : std::nullopt;
+    const QString recherche = m_filtre->text().trimmed();
     const bool dossier = e && e->entree.genre == Entree::Dossier, racine = e && !e->parent(), absent = e && e->absent;
     auto *m = new QMenu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
     if (absent)
         m->addAction(tr("Relocaliser ce dossier…"), this, [this, chemin] { emit relocaliser(chemin); });
     if (!dossier)
-        m->addAction(tr("Ouvrir"), this, [this, chemin] { emit fichierChoisi(chemin); });
+        m->addAction(tr("Ouvrir"), this, [=, this] { trouve ? emit passageChoisi(chemin, recherche, *trouve, false) : emit fichierChoisi(chemin); });
     if (const auto genre = Entree::genreDe(QFileInfo(chemin).suffix()); !dossier && (genre == Entree::Pdf || genre == Entree::Markdown))
-        m->addAction(tr("Ouvrir à côté"), this, [this, chemin] { emit ouvrirACote(chemin); })->setEnabled(m_aCote && m_aCote(chemin));
+        m->addAction(tr("Ouvrir à côté"), this, [=, this] { trouve ? emit passageChoisi(chemin, recherche, *trouve, true) : emit ouvrirACote(chemin); })->setEnabled(m_aCote && m_aCote(chemin));
     if (!e)
         m->addAction(tr("Montrer dans l'arborescence"), this, [this, chemin] {
             m_choisi = chemin;
@@ -746,8 +806,9 @@ void Arborescence::menuElement(QTreeWidget *arbre, const QPoint &p)
 
 // --- Filtre ---
 
-void Arborescence::saisirFiltre()
+void Arborescence::saisirFiltre(Recherche ou)
 {
+    chercherDans(ou);
     m_filtre->setFocus();
     m_filtre->selectAll();
 }
@@ -769,7 +830,9 @@ void Arborescence::filtrer()
     m_fini = false;
     if (t.isEmpty()) {
         m_explorateur->chercher(m_numero, {}, {}, false, false);
-        m_relire = true; // la prochaine recherche relira les dossiers
+        if (m_ou == DansLesTextes)
+            m_textes->chercher(m_numero, {}, false);
+        m_relire = m_relireTextes = true; // la prochaine recherche relira les dossiers
         if (!m_coffre.id.isEmpty())
             m_pile->setCurrentIndex(Arbre);
         // Montre dans l'arborescence le fichier trouvé : celui ouvert, sinon celui sélectionné.
@@ -780,8 +843,146 @@ void Arborescence::filtrer()
             reveler(f);
         return;
     }
+    if (m_ou == DansLesTextes) {
+        m_textes->chercher(m_numero, t, std::exchange(m_relireTextes, false));
+        if (m_pile->currentIndex() != Trouves) { // sinon, les résultats précédents restent en attendant
+            m_trouves->clear();
+            m_bilan->setText(tr("Recherche…"));
+            m_pile->setCurrentIndex(Trouves);
+        }
+        return;
+    }
     m_explorateur->chercher(m_numero, t, m_coffre.dossiers, m_coffre.toutAfficher, m_relire);
     m_relire = false;
+}
+
+// Change ce que cherche le champ ; la première fois, les textes commencent à être lus.
+void Arborescence::chercherDans(Recherche ou)
+{
+    m_bNoms->setChecked(ou == Noms);
+    m_bTextes->setChecked(ou == DansLesTextes);
+    m_filtre->setPlaceholderText(ou == Noms ? tr("Filtrer les fichiers") : tr("Chercher dans les textes"));
+    m_frappe.setInterval(ou == Noms ? 150 : 300);
+    if (std::exchange(m_ou, ou) == ou)
+        return;
+    m_lecture->hide(); // jusqu'à la prochaine nouvelle
+    m_trouves->clear();
+    m_bilan->setText(tr("Recherche…"));
+    m_relireTextes = true;
+    if (!m_filtre->text().trimmed().isEmpty())
+        filtrer();
+    else if (ou == DansLesTextes)
+        m_textes->chercher(++m_numero, {}, std::exchange(m_relireTextes, false));
+}
+
+// Pendant la lecture, les réponses se suivent : ce qui est déjà montré garde sa
+// place, et les fichiers nouveaux viennent après.
+void Arborescence::recevoirTextes(int numero, const ResultatsTextes &r)
+{
+    if (numero != m_numero || m_ou != DansLesTextes || m_filtre->text().trimmed().isEmpty())
+        return;
+    if (r.echec) {
+        m_bilan->setText(tr("Le texte des fichiers ne peut pas être gardé dans %1.").arg(Reglages::dossier()));
+        return;
+    }
+    if (std::exchange(m_repondu, numero) != numero) {
+        m_passages = r;
+        m_trouves->clear();
+        return montrerPassages();
+    }
+    QHash<QString, const FichierTrouve *> nouveaux;
+    for (const FichierTrouve &f : r.trouves)
+        nouveaux.insert(f.fichier.chemin, &f);
+    ResultatsTextes suite = r;
+    suite.trouves.clear();
+    for (const FichierTrouve &f : std::as_const(m_passages.trouves))
+        if (const auto *n = nouveaux.take(f.fichier.chemin))
+            suite.trouves << (n->total == f.total ? f : *n);
+        else if (r.fichiers > r.trouves.size()) // toujours trouvé, mais plus parmi les premiers
+            suite.trouves << f;
+    for (const FichierTrouve &f : r.trouves)
+        if (nouveaux.contains(f.fichier.chemin))
+            suite.trouves << f;
+    m_passages = suite;
+    montrerPassages();
+}
+
+const Passage *Arborescence::passage(const QTreeWidgetItem *i) const
+{
+    const QVariant f = i->data(0, RoleRang), p = i->data(0, RolePassage);
+    if (!f.isValid() || f.toInt() >= m_passages.trouves.size() || p.toInt() >= m_passages.trouves[f.toInt()].passages.size())
+        return nullptr;
+    return &m_passages.trouves[f.toInt()].passages[p.toInt()];
+}
+
+void Arborescence::montrerPassages()
+{
+    // Rien ne doit bouger sous les yeux : même ligne choisie, même hauteur.
+    const auto cle = [](const QTreeWidgetItem *i) { return i ? i->data(0, RoleChemin).toString() + u'\n' + i->data(0, RolePassage).toString() + u'\n' + i->text(0) : QString(); };
+    const QString courant = cle(m_trouves->currentItem());
+    const int hauteur = m_trouves->verticalScrollBar()->value();
+    const auto *dernier = m_trouves->topLevelItem(m_trouves->topLevelItemCount() - 1);
+    const bool deplie = dernier && dernier->data(0, RoleChemin).toString().isEmpty() && dernier->isExpanded();
+    m_trouves->clear();
+
+    QList<QTreeWidgetItem *> l;
+    const auto ajouter = [](QTreeWidgetItem *parent, const Entree &e, const QString &detail) {
+        auto *i = parent ? new QTreeWidgetItem(parent) : new QTreeWidgetItem;
+        etiqueter(i, e);
+        i->setData(0, ListeArbre::RoleDetail, detail);
+        return i;
+    };
+    for (int n = 0; n < m_passages.trouves.size(); ++n) {
+        const FichierTrouve &f = m_passages.trouves[n];
+        const bool pdf = f.fichier.genre == Entree::Pdf;
+        const QString combien = pdf ? (f.total == 1 ? tr("1 page") : tr("%1 pages").arg(f.total)) : f.total == 1 ? tr("1 partie") : tr("%1 parties").arg(f.total);
+        auto *i = ajouter(nullptr, f.fichier, combien + QStringLiteral(" · ") + cheminCourt(QFileInfo(f.fichier.chemin).path()));
+        i->setData(0, RoleRang, n);
+        i->setData(0, RolePassage, 0);
+        for (int k = 0; k < f.passages.size(); ++k) {
+            const Passage &p = f.passages[k];
+            auto *x = new QTreeWidgetItem(i, {pdf ? tr("p. %1").arg(p.titre) : p.titre.isEmpty() ? tr("Début") : p.titre});
+            x->setData(0, RoleChemin, f.fichier.chemin);
+            x->setData(0, RoleRang, n);
+            x->setData(0, RolePassage, k);
+            x->setData(0, ListeArbre::RoleExtrait, p.extrait);
+            x->setData(0, ListeArbre::RoleMots, QVariant::fromValue(p.mots));
+        }
+        if (const int reste = f.total - int(f.passages.size()); reste > 0) {
+            auto *x = new QTreeWidgetItem(i, {pdf ? (reste == 1 ? tr("Montrer l'autre page") : tr("Montrer d'autres pages (%1)").arg(reste))
+                                                  : (reste == 1 ? tr("Montrer l'autre partie") : tr("Montrer d'autres parties (%1)").arg(reste))});
+            x->setData(0, RoleChemin, f.fichier.chemin);
+            x->setData(0, RoleSuite, int(f.passages.size()));
+            x->setData(0, ListeArbre::RolePetite, true);
+        }
+        l << i;
+    }
+    if (const auto &e = m_passages.ecartes; !e.isEmpty()) {
+        auto *groupe = new QTreeWidgetItem({tr("Fichiers sans texte à fouiller"), QString::number(e.size())});
+        groupe->setToolTip(0, tr("Leur texte n'a pas pu être lu : la recherche les ignore."));
+        for (const auto &[f, etat] : e)
+            ajouter(groupe, f, etat == BaseTextes::SansTexte ? tr("numérisé : des images, sans texte") : etat == BaseTextes::Protege ? tr("protégé par un mot de passe") : tr("illisible"));
+        l << groupe;
+    }
+    m_trouves->addTopLevelItems(l);
+    for (int n = 0; n < m_passages.trouves.size(); ++n)
+        l[n]->setExpanded(true);
+    if (deplie && !m_passages.ecartes.isEmpty())
+        l.last()->setExpanded(true);
+    if (!courant.isEmpty())
+        for (QTreeWidgetItemIterator i(m_trouves); *i; ++i)
+            if (cle(*i) == courant) {
+                m_trouves->setCurrentItem(*i);
+                break;
+            }
+    m_trouves->verticalScrollBar()->setValue(hauteur);
+
+    const int n = m_passages.fichiers;
+    QString s = n == 0 ? tr("Aucun résultat") : m_passages.passages == 1 ? tr("1 passage") : tr("%1 passages dans %2").arg(m_passages.passages).arg(n == 1 ? tr("1 fichier") : tr("%1 fichiers").arg(n));
+    if (n > Textes::FICHIERS)
+        s += tr(", les %1 premiers sont affichés").arg(Textes::FICHIERS);
+    m_bilan->setText(s);
+    m_pile->setCurrentIndex(Trouves);
 }
 
 void Arborescence::montrerTrouves()

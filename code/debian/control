@@ -2,14 +2,14 @@ Source: pdfcoffre
 Section: text
 Priority: optional
 Maintainer: Al <al@localhost>
-Build-Depends: debhelper-compat (= 13), cmake (>= 3.22), pkg-config, qt6-base-dev (>= 6.4), qt6-svg-dev (>= 6.4), libpoppler-qt6-dev, libmd4c-dev, libxcb1-dev
+Build-Depends: debhelper-compat (= 13), cmake (>= 3.22), pkg-config, qt6-base-dev (>= 6.4), qt6-svg-dev (>= 6.4), libpoppler-qt6-dev, libmd4c-dev, libqpdf-dev, libsqlite3-dev (>= 3.43), libxcb1-dev
 Standards-Version: 4.6.2
 Rules-Requires-Root: no
 
 Package: pdfcoffre
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, hicolor-icon-theme
-Recommends: xdg-utils, fonts-noto-color-emoji
+Recommends: xdg-utils, fonts-noto-color-emoji, cups-client, qt6-translations-l10n
 Suggests: evince
 Description: lecteur de PDF et de markdown organisé en coffres
  pdfCoffre réunit des dossiers quelconques dans des « coffres », sans rien y

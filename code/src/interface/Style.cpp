@@ -2,6 +2,9 @@
 #include "Icones.h"
 #include "Theme.h"
 #include <QAbstractItemView>
+#include <QAbstractSpinBox>
+#include <QComboBox>
+#include <QDialog>
 #include <QMenu>
 #include <QPainter>
 #include <QPainterPath>
@@ -24,6 +27,17 @@ QColor fondDerriere(const QWidget *w)
             return v.isValid() ? v.value<QColor>() : a->viewport()->palette().color(a->viewport()->backgroundRole());
         }
     return teintes().cote;
+}
+
+// Les onglets d'une boîte de dialogue, celle de l'impression par exemple : plus
+// petits que ceux des fichiers ouverts, sans couverture ni croix.
+bool ongletsDeDialogue(const QWidget *w) { return w && qobject_cast<const QDialog *>(w->window()); }
+
+// Champ d'un autre élément, qui en dessine déjà le cadre.
+bool champInterne(const QWidget *w)
+{
+    const QWidget *p = w ? w->parentWidget() : nullptr;
+    return qobject_cast<const QAbstractSpinBox *>(p) || qobject_cast<const QComboBox *>(p);
 }
 } // namespace
 
@@ -64,6 +78,8 @@ void Style::chevron(QPainter *g, const QRectF &r, Qt::ArrowType sens, const QCol
 
 int Style::pixelMetric(PixelMetric m, const QStyleOption *o, const QWidget *w) const
 {
+    if (ongletsDeDialogue(w) && m >= PM_TabBarTabOverlap && m <= PM_TabBarScrollButtonWidth)
+        return QProxyStyle::pixelMetric(m, o, w);
     switch (m) {
     case PM_SplitterWidth: return 1; // Qt garde une zone de prise plus large
     case PM_ScrollBarExtent: return 10;
@@ -119,6 +135,8 @@ QSize Style::sizeFromContents(ContentsType t, const QStyleOption *o, const QSize
 
 QRect Style::subElementRect(SubElement e, const QStyleOption *o, const QWidget *w) const
 {
+    if (((e == SE_TabWidgetTabBar || e == SE_TabBarTabText) && ongletsDeDialogue(w)) || (e == SE_LineEditContents && champInterne(w)))
+        return QProxyStyle::subElementRect(e, o, w);
     switch (e) {
     case SE_LineEditContents: return o->rect.adjusted(6, 0, -6, 0);
     case SE_TabBarTabRightButton: {
@@ -193,6 +211,10 @@ void Style::drawPrimitive(PrimitiveElement e, const QStyleOption *o, QPainter *g
         arrondi(g, o->rect, 6, {}, melange(c.fond, c.accent, 0.8));
         return;
     case PE_PanelLineEdit:
+        if (champInterne(w)) {
+            g->fillRect(o->rect, actif ? c.creux : c.survol);
+            return;
+        }
         arrondi(g, o->rect, 7, actif ? c.creux : c.survol, (o->state & State_HasFocus) ? melange(c.creux, c.accent, 0.6) : QColor());
         return;
     case PE_Frame:
@@ -265,10 +287,13 @@ void Style::drawPrimitive(PrimitiveElement e, const QStyleOption *o, QPainter *g
         return;
     }
     case PE_PanelItemViewRow:
+    case PE_FrameTabWidget:
+        if (ongletsDeDialogue(w))
+            arrondi(g, o->rect, 0, c.fond, c.trait);
+        return;
+    case PE_FrameTabBarBase:
     case PE_FrameLineEdit:
     case PE_FrameMenu:
-    case PE_FrameTabBarBase:
-    case PE_FrameTabWidget:
     case PE_IndicatorTabTear:
     case PE_IndicatorTabTearRight:
         return;
@@ -287,8 +312,18 @@ void Style::drawControl(ControlElement e, const QStyleOption *o, QPainter *g, co
     case CE_Splitter:
         g->fillRect(o->rect, c.trait);
         return;
-    case CE_TabBarTabShape: return formeOnglet(o, g, w);
-    case CE_TabBarTabLabel: return titreOnglet(o, g, w);
+    case CE_TabBarTabShape:
+        if (!ongletsDeDialogue(w))
+            return formeOnglet(o, g, w);
+        if (o->state & State_Selected) {
+            g->fillRect(o->rect, c.fond);
+            g->fillRect(QRect(o->rect.topLeft(), QSize(o->rect.width(), 2)), c.accent);
+        }
+        return;
+    case CE_TabBarTabLabel:
+        if (!ongletsDeDialogue(w))
+            return titreOnglet(o, g, w);
+        return QProxyStyle::drawControl(e, o, g, w);
     case CE_MenuBarEmptyArea: g->fillRect(o->rect, c.barre); return;
     case CE_MenuBarItem:
         if (const auto *m = qstyleoption_cast<const QStyleOptionMenuItem *>(o)) {

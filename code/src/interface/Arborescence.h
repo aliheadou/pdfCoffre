@@ -1,6 +1,7 @@
 #pragma once
 #include "coffre/Coffre.h"
 #include "coffre/Explorateur.h"
+#include "coffre/Textes.h"
 #include <QHash>
 #include <QSet>
 #include <QTimer>
@@ -17,7 +18,7 @@ class QTreeWidget;
 class QTreeWidgetItem;
 
 // Panneau de gauche : les dossiers du coffre, lus au moment où on les déplie,
-// et le filtre par nom de fichier. Les dossiers dépliés suivent les changements
+// le filtre par nom de fichier, et la recherche dans les textes. Les dossiers dépliés suivent les changements
 // du disque sans que rien d'autre ne bouge.
 class Arborescence : public QWidget
 {
@@ -29,7 +30,9 @@ public:
     void definirCoffre(const Coffre &coffre); // sans id : aucun coffre
     void designer(const QString &fichier);    // met en évidence le PDF affiché
     void reveler(const QString &fichier);     // déplie jusqu'à ce fichier et le montre
-    void saisirFiltre();
+    enum Recherche { Noms, DansLesTextes };
+    void saisirFiltre(Recherche ou);
+    Recherche recherche() const { return m_ou; }
     bool effacerFiltre(); // faux s'il était déjà vide
     void toutReplier();
     QStringList deplies() const; // dossiers dépliés, à redonner à deplier()
@@ -47,6 +50,7 @@ public:
 signals:
     void fichierChoisi(const QString &chemin);
     void ouvrirACote(const QString &chemin); // voir definirACote()
+    void passageChoisi(const QString &chemin, const QString &recherche, const Passage &passage, bool aCote);
     void relocaliser(const QString &dossier);
     void retirer(const QString &dossier);
     void montrer(const QString &dossier); // dans le gestionnaire de fichiers
@@ -74,6 +78,10 @@ private:
     void trier(Element *dossier);
     void filtrer();
     void montrerTrouves();
+    void chercherDans(Recherche ou);
+    void recevoirTextes(int numero, const ResultatsTextes &r);
+    void montrerPassages();
+    const Passage *passage(const QTreeWidgetItem *item) const; // nul : ce n'en est pas un
     void poursuivreRevelation(const QString &dossierComplet = {});
     void menuElement(QTreeWidget *arbre, const QPoint &p);
     bool avant(const Entree &a, const Entree &b) const;
@@ -97,6 +105,14 @@ private:
     int m_numero = 0, m_ticket = 0;
     bool m_relire = true, m_fini = false;
     QVector<Entree> m_resultats;
+
+    Textes *m_textes;
+    Recherche m_ou = Noms;
+    QToolButton *m_bNoms, *m_bTextes;
+    QLabel *m_lecture; // des textes : où elle en est
+    bool m_relireTextes = true;
+    int m_repondu = 0; // numéro de la recherche dont m_passages montre les résultats
+    ResultatsTextes m_passages;
 
     std::optional<Inventaire> m_connu; // état du coffre à l'ouverture ou à la dernière actualisation
     Inventaire m_nouveau;

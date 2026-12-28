@@ -160,7 +160,9 @@ void Theme::definirBarreMenu(bool oui)
     emit barreMenuChangee(oui);
 }
 
-const Couleurs &Theme::couleurs() { return instance().sombre() ? SOMBRES : CLAIRES; }
+int Theme::s_papier = 0;
+const Couleurs &Theme::couleurs() { return instance().sombre() && !s_papier ? SOMBRES : CLAIRES; }
+QPalette Theme::palettePapier() { return palette(CLAIRES); }
 
 void Theme::appliquer()
 {

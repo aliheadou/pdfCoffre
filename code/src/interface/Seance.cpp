@@ -38,6 +38,14 @@ void Seance::noterFermeture(const EtatFenetre &e)
     enregistrer();
 }
 
+void Seance::oublier()
+{
+    m_precedente.clear();
+    m_fermees.clear();
+    Session::oublierFenetres();
+    enregistrer();
+}
+
 void Seance::enregistrer()
 {
     m_minuteur.stop();

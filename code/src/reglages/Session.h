@@ -16,10 +16,10 @@ struct EtatFenetre {
     QStringList deplies; // dossiers dépliés, voir Arborescence::deplies()
     QByteArray geometrie, partage;
     bool arborescence = true;
-    QJsonObject doubles; // onglets en double vue : chemin, puis OngletPdf::etatDouble()
+    QJsonObject doubles; // documents scindés : chemin, puis OngletPdf::etatDouble()
     QStringList sansSommaire; // PDF dont le sommaire est masqué
     QJsonObject copies; // fichiers ouverts plusieurs fois : rang de l'onglet, puis Onglet::etatCopie()
-    // Fenêtre en deux : les premiers onglets sont à gauche, les autres à droite.
+    // Fenêtre scindée : les premiers onglets sont à gauche, les autres à droite.
     int gauche = 0;    // leur nombre ; 0 : un seul côté
     int autre = -1;    // l'onglet affiché du côté où n'est pas « actif »
     double part = 0.5; // largeur du côté gauche
@@ -32,4 +32,5 @@ bool ecrire(const QVector<EtatFenetre> &fenetres); // retient aussi l'état de c
 // Dernier état connu d'un coffre, même s'il n'était pas ouvert à la dernière séance.
 std::optional<EtatFenetre> coffre(const QString &id);
 void oublier(const QString &coffre); // retiré de la liste
+void oublierFenetres(); // celles de la dernière séance ; les coffres gardent leur état
 }

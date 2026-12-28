@@ -2,6 +2,7 @@
 #include "interface/Arborescence.h"
 #include "interface/Fenetre.h"
 #include "interface/Fiches.h"
+#include "interface/Milieu.h"
 #include "interface/PanneauPdf.h"
 #include "interface/Seance.h"
 #include "interface/Theme.h"
@@ -163,7 +164,7 @@ private:
     static QToolButton *icone(const Fenetre &f)
     {
         for (auto *b : f.findChildren<QToolButton *>())
-            if (b->toolTip().startsWith("Fenêtre en deux"))
+            if (b->toolTip().startsWith("Fenêtre scindée"))
                 return b;
         return nullptr;
     }
@@ -231,7 +232,7 @@ private slots:
     }
     void cleanupTestCase() { QCOMPARE(fichiers(), m_avant); } // rien n'est écrit dans les dossiers du coffre
 
-    // Comparer avec un PDF déjà en double vue.
+    // Comparer avec un PDF déjà scindé.
     void iconePuisFichier()
     {
         FenetreTest f;
@@ -339,7 +340,7 @@ private slots:
         // Un onglet aussi.
         clic(f, barre(f, 0)->tabBar(), barre(f, 0)->tabBar()->tabRect(0).center());
         QCOMPARE(f.coteActif(), 0);
-        // Double vue du côté actif : un seul trait orange parmi les moitiés.
+        // Document scindé du côté actif : un seul trait orange parmi les moitiés.
         touche(Qt::Key_V);
         QVERIFY(a->doubleVue() && !b->doubleVue());
         const auto traits = [&] {
@@ -571,7 +572,7 @@ private slots:
         QCOMPARE(f.montre(1), b);
         QCOMPARE(b->vue()->pageCourante(), 3);
         QCOMPARE(fichiers(f, 1), (QStringList{"B", "A", "Autre"}));
-        // Sans fenêtre en deux, rien ne change.
+        // Sans fenêtre scindée, rien ne change.
         clic(f, icone(f));
         emit cat->vue()->lienActive("A.pdf", true);
         QTRY_COMPARE(f.affiche()->chemin(), d("A.pdf"));
@@ -738,7 +739,7 @@ private slots:
         QTRY_COMPARE(traits(), QPair(false, true));
         clic(f, a->vue()->viewport(), {30, 300});
         QCOMPARE(traits(), QPair(true, false));
-        QTest::keyClick(f.windowHandle(), Qt::Key_V); // la double vue a déjà le sien, sur sa moitié active
+        QTest::keyClick(f.windowHandle(), Qt::Key_V); // un document scindé a déjà le sien, sur sa moitié active
         QTRY_VERIFY(a->doubleVue() && a->estCharge());
         QCOMPARE(a->moitieActive(), 1);
         QCOMPARE(traits(), QPair(false, false));
@@ -773,7 +774,7 @@ private slots:
         ouvrirCoffre(f);
         for (const char *n : {"A", "B", "C"})
             choisir(f, n);
-        // Sans fenêtre en deux : seul l'ordre change.
+        // Sans fenêtre scindée : seul l'ordre change.
         glisser(f, 0, 0, surLaBarre(f, 0, 3));
         QCOMPARE(noms(f, 0), (QStringList{"B", "C", "A"}));
         QCOMPARE(reperes(f), 0);
@@ -1029,7 +1030,7 @@ private slots:
         QCOMPARE(f.affiche(), o);
     }
 
-    // La fenêtre en deux, annulée puis reprise, retrouve l'autre côté.
+    // La fenêtre scindée, annulée puis reprise, retrouve l'autre côté.
     void retrouverLaDivision()
     {
         FenetreTest f;
@@ -1547,6 +1548,83 @@ private slots:
     }
 
     // En rétrécissant, la fenêtre reste utilisable.
+    // La barre de division s'arrête au milieu quand elle en est proche, et un trait l'y repère.
+    void barreAuMilieu()
+    {
+        const auto souris = [](QEvent::Type type, QWidget *w, const QPoint &ecran, Qt::MouseButtons boutons) {
+            QMouseEvent e(type, w->mapFromGlobal(ecran), ecran, type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, boutons, {});
+            QApplication::sendEvent(w, &e);
+        };
+        const auto essayer = [&](QSplitter *s, int milieu) {
+            auto *prise = s->handle(1);
+            auto *m = s->findChild<Milieu *>(QString(), Qt::FindDirectChildrenOnly);
+            QVERIFY(m);
+            const auto aller = [&](int gauche) { // en tirant la barre, sans la lâcher
+                const QPoint ici = prise->mapToGlobal(prise->rect().center());
+                souris(QEvent::MouseButtonPress, prise, ici, Qt::LeftButton);
+                QVERIFY(!m->repere() || !m->repere()->isVisible()); // seulement quand elle bouge
+                souris(QEvent::MouseMove, prise, ici + QPoint(gauche - s->sizes()[0], 0), Qt::LeftButton);
+                QVERIFY(m->repere() && m->repere()->isVisible());
+                const int x = m->repere()->mapTo(s->window(), QPoint(m->repere()->width() / 2, 0)).x();
+                QCOMPARE(x, s->mapTo(s->window(), QPoint(milieu, 0)).x());
+            };
+            const auto lacher = [&] {
+                souris(QEvent::MouseButtonRelease, prise, prise->mapToGlobal(prise->rect().center()), Qt::NoButton);
+                QVERIFY(!m->repere()->isVisible());
+            };
+            const auto pres = [&](int gauche) { return std::abs(s->sizes()[0] - gauche) <= 2; }; // Qt décale une barre aussi fine en la prenant
+            aller(milieu - 80);
+            QVERIFY(pres(milieu - 80));
+            lacher();
+            for (const int ecart : {3 - Milieu::PORTEE, 5, Milieu::PORTEE - 3}) {
+                aller(milieu + ecart);
+                QCOMPARE(s->sizes()[0], milieu);
+                lacher();
+                aller(milieu + 60); // et en repart
+                QVERIFY(pres(milieu + 60));
+                lacher();
+            }
+            aller(milieu + Milieu::PORTEE + 4); // un peu trop loin
+            QVERIFY(s->sizes()[0] > milieu + Milieu::PORTEE);
+            lacher();
+            QTest::mouseDClick(prise, Qt::LeftButton);
+            QCOMPARE(s->sizes()[0], milieu);
+            QVERIFY(!m->repere()->isVisible());
+        };
+
+        FenetreTest f;
+        ouvrirCoffre(f);
+        choisir(f, "A");
+        clic(f, icone(f));
+        choisir(f, "Catalogue");
+        QTRY_VERIFY(f.montre(0) && f.montre(0)->estCharge() && f.montre(1) && f.montre(1)->estCharge());
+        f.montrerArborescence(false); // de la place
+        QTest::qWait(100);
+        auto *coupe = qobject_cast<QSplitter *>(barre(f, 0)->parentWidget());
+        QVERIFY(coupe);
+        for (Onglet *o : {f.montre(0), f.montre(1)})
+            if (o->sommaireMontre())
+                o->basculerSommaire();
+        const int total = coupe->sizes()[0] + coupe->sizes()[1];
+        essayer(coupe, total - total / 2); // largeur impaire : un pixel de plus à gauche
+
+        // Dans un document scindé, sommaire compris : les pages ont la même largeur.
+        auto *a = pdf(f, 0);
+        QVERIFY(a);
+        f.mettreEnDeux(false);
+        barre(f, 0)->setCurrentWidget(a);
+        QTRY_VERIFY(a->isVisible());
+        if (!a->sommaireMontre())
+            a->basculerSommaire();
+        a->basculerDouble();
+        QTRY_VERIFY(a->moitie(1)->isVisible());
+        QTest::qWait(200);
+        auto *double_ = a->findChild<QSplitter *>(QString(), Qt::FindDirectChildrenOnly);
+        essayer(double_, double_->sizes()[0]); // au départ, à parts égales
+        QVERIFY(std::abs(a->moitie(0)->width() - a->moitie(1)->width()) <= 1);
+        QCOMPARE(a->etatDouble()[u"part"].toDouble(), 0.5);
+    }
+
     void fenetreEtroite()
     {
         FenetreTest f;
@@ -1576,7 +1654,7 @@ private slots:
         QRandomGenerator h(ok ? graine : 20261228);
         FenetreTest f;
         ouvrirCoffre(f);
-        // La dernière fenêtre en deux, onglet par onglet : 0, celui affiché à gauche.
+        // La dernière fenêtre scindée, onglet par onglet : 0, celui affiché à gauche.
         struct Retenu { QPointer<Onglet> o; QString nom; bool affiche; };
         QVector<Retenu> retenus;
         const auto nomDe = [](const Onglet *o) { return QFileInfo(o->chemin()).completeBaseName(); };

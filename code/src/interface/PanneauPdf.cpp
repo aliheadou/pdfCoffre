@@ -134,6 +134,8 @@ void PanneauPdf::recharger()
     m_travail->recharger(m_chemin, true);
 }
 
+void PanneauPdf::demanderProprietes() { m_travail->demanderProprietes(); }
+
 void PanneauPdf::suivreFichier()
 {
     if (!m_suivi.isEmpty())
@@ -186,7 +188,7 @@ void PanneauPdf::construire(QAction *sommaire)
     menu->addAction(tr("Page entière\tF"), this, [this] { m_vue->definirMode(PdfVue::PageEntiere); });
     menu->addAction(tr("Automatique\tA"), this, [this] { m_vue->definirMode(PdfVue::Automatique); });
     menu->addSeparator();
-    auto *deux = menu->addAction(tr("Deux pages côte à côte\tD"), this, [this](bool o) { m_vue->definirDeuxPages(o); });
+    auto *deux = menu->addAction(tr("Page double\tD"), this, [this](bool o) { m_vue->definirDeuxPages(o); });
     auto *impaire = menu->addAction(tr("Pages impaires à gauche\tO"), this, [this](bool o) { m_vue->definirImpaireGauche(o); });
     auto *continu = menu->addAction(tr("Défilement continu\tC"), this, [this](bool o) { m_vue->definirContinu(o); });
     for (auto *a : {deux, impaire, continu})
@@ -212,10 +214,10 @@ void PanneauPdf::construire(QAction *sommaire)
     m_total->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred); // cède la place si la moitié est étroite
     auto *loupe = bouton("chercher", tr("Chercher dans le PDF (Ctrl+F ou /)"));
     connect(loupe, &QToolButton::clicked, this, &PanneauPdf::ouvrirRecherche);
-    m_bInverser = bouton("inverser", tr("Inverser les pages : clair sur fond noir (Ctrl+I)"));
+    m_bInverser = bouton("inverser", tr("Inverser la couleur des pages : clair sur fond noir (Ctrl+I)"));
     m_bInverser->setCheckable(true);
     connect(m_bInverser, &QToolButton::clicked, &Theme::instance(), &Theme::definirPagesInversees);
-    m_bDouble = bouton("double", tr("Double vue : lire deux passages de ce PDF en même temps (V)"));
+    m_bDouble = bouton("double", tr("Document scindé : lire deux passages de ce PDF en même temps (V)"));
     connect(m_bDouble, &QToolButton::clicked, this, &PanneauPdf::dedoubler);
     auto *l2 = new QHBoxLayout;
     l2->setContentsMargins(10, 6, 10, 5);
@@ -288,9 +290,14 @@ void PanneauPdf::construire(QAction *sommaire)
     connect(&Theme::instance(), &Theme::pagesChangees, this, inverser);
     inverser(Theme::instance().pagesInversees());
     connect(m_vue, &PdfVue::lienActive, this, &PanneauPdf::lienActive);
+    connect(m_vue, &PdfVue::lienEnFace, this, &PanneauPdf::lienEnFace);
     connect(m_vue, &PdfVue::menuDemande, this, &PanneauPdf::menuDemande);
     connect(m_vue, &PdfVue::vaSauter, this, &PanneauPdf::retenir);
     connect(m_vue, &PdfVue::zoomChange, this, &PanneauPdf::majZoom);
+    connect(m_vue, &PdfVue::copieAvance, this, [this](int pages, int total) {
+        if (const int p = total > 0 ? 100 * pages / total : -1; std::exchange(m_copie, p) != p)
+            majFil();
+    });
     connect(m_vue, &PdfVue::pageChangee, this, [this](int p) {
         majPage();
         emit pageChangee(p);
@@ -315,6 +322,8 @@ void PanneauPdf::construire(QAction *sommaire)
             allerADest(*m_destEnAttente);
         m_posEnAttente.reset();
         m_destEnAttente.reset();
+        if (const auto passage = std::exchange(m_passageEnAttente, {}))
+            passage();
         emit charge();
     });
     connect(m_travail, &PdfTravail::recharge, this, [this](const PdfInfos &infos) {
@@ -350,6 +359,7 @@ void PanneauPdf::construire(QAction *sommaire)
         message(texte);
         emit echec();
     });
+    connect(m_travail, &PdfTravail::proprietesPretes, this, &PanneauPdf::proprietes);
     connect(m_travail, &PdfTravail::motDePasseRequis, this, &PanneauPdf::demanderMotDePasse);
     connect(m_travail, &PdfTravail::nomResolu, this, [this](const QString &, const PdfDest &d) { m_vue->allerADest(d); });
 
@@ -376,6 +386,8 @@ void PanneauPdf::majFil()
                    : m_etat == PdfTravail::Incomplet  ? tr("fichier incomplet, version précédente affichée")
                    : m_etat == PdfTravail::Verrouille ? tr("nouveau fichier protégé, version précédente affichée")
                                                       : tr("nouveau fichier illisible, version précédente affichée");
+    if (m_copie >= 0)
+        remarque = tr("copie du texte : %1 %").arg(m_copie);
     m_fil->setText(Onglet::texteFil(m_chemin, remarque));
     m_fil->setToolTip(m_chemin.toHtmlEscaped());
 }
@@ -473,6 +485,22 @@ void PanneauPdf::resultat(bool avant)
         ouvrirRecherche();
     else
         m_vue->resultatSuivant(avant);
+}
+
+void PanneauPdf::montrerPassage(const QString &recherche, const QStringList &termes, int page)
+{
+    const auto montrer = [=, this] {
+        m_recherche->montrer(recherche);
+        m_vue->chercherPassage(termes, page);
+    };
+    retenir();
+    PdfDest d;
+    d.page = page;
+    allerADest(d);
+    if (m_charge)
+        montrer();
+    else
+        m_passageEnAttente = montrer;
 }
 
 void PanneauPdf::masquerOutils(bool oui)

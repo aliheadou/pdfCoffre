@@ -4,6 +4,7 @@
 #include "reglages/Lecture.h"
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 #include <optional>
 
 class BarreRecherche;
@@ -44,8 +45,10 @@ public:
     void ouvrirRecherche();
     bool fermerRecherche();
     void resultat(bool avant);
+    void montrerPassage(const QString &recherche, const QStringList &termes, int page); // de même
     void masquerOutils(bool oui);
     void saisirPage();
+    void demanderProprietes(); // réponse par proprietes()
 
     void accueillirSommaire(QWidget *sommaire, int largeur); // à gauche des pages
     void elargirSommaire(int largeur);
@@ -57,6 +60,7 @@ signals:
     void dedoubler();
     void fermer();
     void lienActive(const PdfLien &lien);
+    void lienEnFace(const PdfLien &lien);
     void menuDemande(const QPoint &ecran, const std::optional<PdfLien> &lien);
     void charge();
     void recharge();
@@ -64,6 +68,7 @@ signals:
     void pageChangee(int page);
     void defile();
     void reglageChange();
+    void proprietes(const PdfProprietes &p);
 
 protected:
     bool eventFilter(QObject *o, QEvent *e) override;
@@ -86,8 +91,10 @@ private:
     PdfVue *m_vue = nullptr;
     PdfTravail::Etat m_etat = PdfTravail::Lu; // du fichier, par rapport à la version affichée
     bool m_charge = false, m_demande = false, m_avertir = false;
+    int m_copie = -1; // d'un long texte : pour cent ; -1 : aucune
     std::optional<PdfDest> m_destEnAttente;
     std::optional<PdfVue::Position> m_posEnAttente;
+    std::function<void()> m_passageEnAttente;
     QVector<PdfVue::Position> m_avant, m_apres;
 
     QToolButton *m_precedent = nullptr, *m_suivant = nullptr, *m_bSommaire = nullptr, *m_bZoom = nullptr, *m_bInverser = nullptr,

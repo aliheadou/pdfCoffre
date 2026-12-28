@@ -2,6 +2,7 @@
 #include <QColor>
 #include <QDBusVariant>
 #include <QObject>
+#include <QPalette>
 
 class QMenu;
 
@@ -38,6 +39,13 @@ public:
     bool sombre() const { return m_reglage == Sombre || (m_reglage == Ubuntu && m_ubuntuSombre); }
     void definirUbuntu(bool sombre); // ce que dit le bureau
     static const Couleurs &couleurs(); // du moment
+    // Tant qu'il existe, ce sont les couleurs claires : pour dessiner sur du papier.
+    struct Papier {
+        Papier() { ++s_papier; }
+        ~Papier() { --s_papier; }
+        Q_DISABLE_COPY_MOVE(Papier)
+    };
+    static QPalette palettePapier();
 
     bool pagesInversees() const { return m_inversees; }
     void definirPagesInversees(bool oui);
@@ -67,6 +75,7 @@ private:
     void appliquer();
     void enregistrer() const;
 
+    static int s_papier;
     Interface m_reglage = Ubuntu;
     bool m_ubuntuSombre = false, m_inversees = false, m_lisible = false, m_barreMenu = true;
 };

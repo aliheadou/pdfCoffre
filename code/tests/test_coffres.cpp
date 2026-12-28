@@ -736,7 +736,7 @@ private slots:
             cliquer(enfant(b, "chapitre 2"));
             QTRY_VERIFY(f.courant()->estCharge());
             QVERIFY(QTest::qWaitForWindowActive(&f));
-            f.arborescence()->saisirFiltre();
+            f.arborescence()->saisirFiltre(Arborescence::Noms);
             QTest::keyClicks(QApplication::focusWidget(), "pdf");
             QTRY_VERIFY(f.arborescence()->trouves()->topLevelItemCount() > 3);
             f.retirerDossier(d("SAT/Papers"));

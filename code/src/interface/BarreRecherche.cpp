@@ -58,6 +58,13 @@ void BarreRecherche::ouvrir(bool relancer)
         m_frappe.start();
 }
 
+void BarreRecherche::montrer(const QString &texte)
+{
+    m_texte->setText(texte);
+    m_frappe.stop();
+    show();
+}
+
 bool BarreRecherche::fermer()
 {
     if (isHidden())

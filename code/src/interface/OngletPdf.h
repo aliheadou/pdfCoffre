@@ -7,11 +7,11 @@
 #include <QWidget>
 #include <optional>
 
+class ListeArbre;
 class PanneauPdf;
 class QAction;
 class QJsonObject;
 class QSplitter;
-class QTreeWidget;
 
 // Un PDF ouvert : son sommaire et une vue, ou deux côte à côte pour lire deux
 // passages en même temps. Les commandes vont à la vue active, la dernière où
@@ -27,7 +27,7 @@ public:
 
     void definirChemin(const QString &chemin) override;
     PdfVue *vue() const;
-    bool estCharge() const;
+    bool estCharge() const override;
     void charger() override;
     void recharger() override;
     void consulter() override; // le note comme récent
@@ -38,6 +38,7 @@ public:
 
     bool doubleVue() const { return m_panneaux.size() > 1; }
     void basculerDouble(); // en revenant à une seule vue, garde l'active
+    void montrerEnFace(const PdfDest &d); // dans l'autre moitié, créée au besoin : la page affichée reste visible
     PdfVue *moitie(int i) const;
     int moitieActive() const;
     QJsonObject etatDouble() const; // pour « Reprendre » ; vide en vue simple
@@ -46,7 +47,7 @@ public:
     int colonnes() const override { return int(m_panneaux.size()); }
     int placeSommaire() const override; // dans la moitié de gauche
     QString endroit() const override; // « p. 12 »
-    void imiter(const Onglet &autre) override; // en vue simple, même s'il est en double vue
+    void imiter(const Onglet &autre) override; // en vue simple, même s'il est scindé
     QJsonObject etatCopie() const override;
     void restaurerCopie(const QJsonObject &etat) override;
 
@@ -59,6 +60,7 @@ public:
     void ouvrirRecherche() override;
     bool fermerRecherche() override;
     void resultat(bool avant) override;
+    void montrerPassage(const QString &recherche, const QStringList &termes, int page) override;
     void masquerOutils(bool oui) override;
     void basculerSommaire() override;
     bool aSommaire() const override;
@@ -66,6 +68,9 @@ public:
     bool sommaireVoulu() const { return m_sommaireVoulu; }
     void definirSommaireVoulu(bool oui); // même avant d'être lu
     bool aSelection() const override { return vue()->aSelection(); }
+    void toutSelectionner() override { vue()->toutSelectionner(); }
+    void montrerProprietes() override;
+    QString motDePasse() const; // qui a ouvert ce PDF
     void zoomer(bool plus) override { vue()->zoomer(plus); }
     void tailleReelle() override { vue()->definirZoom(1); }
     void defiler(int dx, int dy) override { vue()->defiler(dx, dy); }
@@ -77,6 +82,7 @@ public:
 
 signals:
     void lienActive(const PdfLien &lien);
+    void lienDansOnglet(const PdfDest &dest); // à ouvrir dans un autre onglet
     void charge();
 
 protected:
@@ -86,12 +92,15 @@ protected:
 private:
     PanneauPdf *ajouterPanneau();
     void demanderMenu(const QPoint &ecran, const std::optional<PdfLien> &lien);
+    ActionsLien actions(const PdfLien &lien);
+    void suivreEnFace(const PdfLien &lien);
     void chargerAutre(PanneauPdf *lu);
     void activer(PanneauPdf *p);
     void presenter();
     void dedoubler(const PositionLecture &position);
     void fermerMoitie(PanneauPdf *p);
     void partager();
+    int largeurGauche(double part) const; // de la moitié de gauche, sommaire compris, pour cette part des pages
     void montrerSommaire(bool oui);
     void remplirSommaire();
     void suivreSommaire(int page);
@@ -107,7 +116,7 @@ private:
     QString m_endroit, m_motDePasse; // en attendant d'être lu
 
     QAction *m_aSommaire;
-    QTreeWidget *m_sommaire; // un seul, dans la moitié de gauche
+    ListeArbre *m_sommaire; // un seul, dans la moitié de gauche
     int m_largeurSommaire = 289;
     bool m_sommaireVoulu = true;
 };

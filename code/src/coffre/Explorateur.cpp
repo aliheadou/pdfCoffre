@@ -12,23 +12,6 @@ constexpr int PERIODE = 100; // ms entre deux envois à l'interface
 constexpr int MAX_REPERES = 200; // par sous-dossier sans document
 constexpr auto TOUT = QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot; // sans QDir::Hidden
 
-Entree decrire(const QFileInfo &f)
-{
-    Entree e;
-    e.chemin = f.filePath();
-    if (f.isDir()) {
-        e.genre = Entree::Dossier;
-        e.nom = f.fileName();
-    } else {
-        e.genre = Entree::genreDe(f.suffix());
-        e.nom = f.completeBaseName();
-        e.type = e.genre == Entree::Markdown ? QStringLiteral("MD") : e.genre == Entree::Djvu ? QStringLiteral("DJVU") : f.suffix().toUpper();
-    }
-    e.modifie = f.lastModified().toMSecsSinceEpoch();
-    e.taille = f.isDir() ? 0 : f.size();
-    return e;
-}
-
 bool contientTout(const QString &cle, const QStringList &mots)
 {
     return std::all_of(mots.begin(), mots.end(), [&](const QString &m) { return cle.contains(m); });
@@ -47,6 +30,23 @@ Entree::Genre Entree::genreDe(const QString &suffixe)
     if (s == u"djvu" || s == u"djv")
         return Djvu;
     return Autre;
+}
+
+Entree Entree::de(const QFileInfo &f)
+{
+    Entree e;
+    e.chemin = f.filePath();
+    if (f.isDir()) {
+        e.genre = Dossier;
+        e.nom = f.fileName();
+    } else {
+        e.genre = genreDe(f.suffix());
+        e.nom = f.completeBaseName();
+        e.type = e.genre == Markdown ? QStringLiteral("MD") : e.genre == Djvu ? QStringLiteral("DJVU") : f.suffix().toUpper();
+    }
+    e.modifie = f.lastModified().toMSecsSinceEpoch();
+    e.taille = f.isDir() ? 0 : f.size();
+    return e;
 }
 
 QString Explorateur::normaliser(const QString &texte)
@@ -189,26 +189,32 @@ Sonde Explorateur::sonder(const Lieu &depart, QSet<QString> vus, const std::atom
 void Explorateur::inventorier(int numero, const QStringList &racines)
 {
     m_listes.start([this, numero, racines, jeton = m_jeton] {
-        Inventaire r;
-        std::deque<Lieu> depart;
-        for (const QString &d : racines) {
-            const QFileInfo f(d);
-            if (f.isDir())
-                depart.push_back({d, f.canonicalFilePath()});
-            else
-                r.absents << d;
-        }
-        QSet<QString> vus;
-        parcourir(std::move(depart), {}, *jeton, [&](const QFileInfo &f, const QString &reel) {
-            if (Entree::genreDe(f.suffix()) != Entree::Autre && !vus.contains(reel)) {
-                vus.insert(reel);
-                r.documents.insert(f.filePath(), {f.size(), f.lastModified().toMSecsSinceEpoch()});
-            }
-            return true;
-        });
+        const Inventaire r = documents(racines, *jeton);
         if (!*jeton)
             emit inventaire(numero, r);
     });
+}
+
+Inventaire Explorateur::documents(const QStringList &racines, const std::atomic_bool &stop)
+{
+    Inventaire r;
+    std::deque<Lieu> depart;
+    for (const QString &d : racines) {
+        const QFileInfo f(d);
+        if (f.isDir())
+            depart.push_back({d, f.canonicalFilePath()});
+        else
+            r.absents << d;
+    }
+    QSet<QString> vus;
+    parcourir(std::move(depart), {}, stop, [&](const QFileInfo &f, const QString &reel) {
+        if (Entree::genreDe(f.suffix()) != Entree::Autre && !vus.contains(reel)) {
+            vus.insert(reel);
+            r.documents.insert(f.filePath(), {f.size(), f.lastModified().toMSecsSinceEpoch()});
+        }
+        return true;
+    });
+    return r;
 }
 
 Changements Changements::entre(const Inventaire &avant, const Inventaire &apres)
@@ -279,13 +285,13 @@ void Explorateur::faireListe(const Liste &l, const std::atomic_bool &stop)
             if (chaine.contains(reel))
                 continue;
             if (l.tout) {
-                r << decrire(f);
+                r << Entree::de(f);
             } else {
                 dossiers << Lieu{f.filePath(), reel};
-                descriptions << decrire(f);
+                descriptions << Entree::de(f);
             }
         } else if (f.exists()) {
-            const Entree e = decrire(f);
+            const Entree e = Entree::de(f);
             if (l.tout || e.genre != Entree::Autre)
                 r << e;
         }
@@ -336,7 +342,7 @@ void Explorateur::avancerIndex()
             if (!f.exists() || m_index.fichiersVus.contains(reel))
                 continue;
             m_index.fichiersVus.insert(reel);
-            const Entree e = decrire(f);
+            const Entree e = Entree::de(f);
             const QString cle = normaliser(f.fileName());
             m_index.entrees.append({e, cle});
             if (contientTout(cle, m_mots))

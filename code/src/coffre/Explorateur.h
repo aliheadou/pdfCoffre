@@ -15,6 +15,8 @@
 #include <functional>
 #include <memory>
 
+class QFileInfo;
+
 struct Entree {
     enum Genre { Dossier, Pdf, Markdown, Epub, Djvu, Autre };
     Genre genre = Autre;
@@ -23,6 +25,7 @@ struct Entree {
     QString type; // « PDF », « MD »...
     qint64 modifie = 0, taille = 0;
     static Genre genreDe(const QString &suffixe);
+    static Entree de(const QFileInfo &f);
 };
 Q_DECLARE_METATYPE(Entree)
 
@@ -59,8 +62,6 @@ struct Changements {
 // Lit les dossiers en arrière-plan : contenu d'un dossier au moment où on le
 // déplie (plusieurs à la fois, pour qu'un dossier énorme ne retarde pas les
 // autres), et recherche de noms dans tout le coffre. Ne fait que lire.
-class QFileInfo;
-
 class Explorateur : public QThread
 {
     Q_OBJECT
@@ -87,6 +88,9 @@ public:
     // Tous les fichiers qui portent un de ces noms (en « nomSimple »), par nom.
     // Parcourt le disque : à appeler hors du fil de l'interface.
     static QHash<QString, QStringList> reperer(const QStringList &racines, const QSet<QString> &noms, const std::atomic_bool &stop);
+
+    // Les documents de ces dossiers, chacun une seule fois. De même.
+    static Inventaire documents(const QStringList &racines, const std::atomic_bool &stop);
 
 signals:
     void contenu(int numero, const QString &racine, const QString &dossier, const QVector<Entree> &entrees, Explorateur::Etat etat, const Releve &releve);

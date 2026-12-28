@@ -10,6 +10,7 @@
 #include <memory>
 
 namespace Poppler { class Document; }
+struct DemandeApercu;
 
 // Fil d'exécution propriétaire d'un document Poppler. Tout accès au document
 // passe par ce fil : l'interface ne se bloque jamais et Poppler n'est
@@ -20,7 +21,7 @@ class PdfTravail : public QThread
 public:
     explicit PdfTravail(QObject *parent = nullptr);
     ~PdfTravail() override;
-    static void reglerMessages(); // de Poppler dans le terminal
+    static void preparerPoppler(); // avant de s'en servir dans plusieurs fils
 
     // Ce que donne la lecture du fichier.
     enum Etat { Lu, Absent, Incomplet, Illisible, Verrouille };
@@ -34,8 +35,11 @@ public:
     void demanderRendus(const QVector<PdfRendu> &demandes);
     void demanderLiens(int page);
     void demanderMots(int page);
+    void demanderProprietes();
+    void demanderApercu(const DemandeApercu &demande);
     void resoudre(const QString &nom);
-    void chercher(int numero, const QString &texte, int premierePage);
+    // Tous les endroits où se trouve l'un des termes. lignes : même coupé par un retour à la ligne.
+    void chercher(int numero, const QStringList &termes, int premierePage, bool lignes = false);
     void arreterRecherche();
 
 signals:
@@ -47,6 +51,8 @@ signals:
     void renduPret(const PdfRendu &demande, const QImage &image);
     void liensPrets(int page, const QVector<PdfLien> &liens);
     void motsPrets(int page, const QVector<PdfMot> &mots);
+    void proprietesPretes(const PdfProprietes &proprietes);
+    void apercuPret(int numero, const QImage &image); // nulle : rien à montrer
     void nomResolu(const QString &nom, const PdfDest &dest);
     void trouve(int numero, int page, const QVector<QRectF> &zones);
     void rechercheFinie(int numero);
@@ -57,9 +63,11 @@ protected:
 private:
     struct Recherche {
         int numero = 0;
-        QString texte;
+        QStringList termes;
         int page = 0;
         int restantes = 0;
+        bool lignes = false;
+        bool premiere = true; // page
     };
     // Reconnaît une version d'un fichier.
     struct Empreinte {

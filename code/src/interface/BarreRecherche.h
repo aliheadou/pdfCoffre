@@ -14,6 +14,7 @@ public:
     BarreRecherche(const QString &invite, QWidget *parent);
 
     void ouvrir(bool relancer); // relancer : le texte déjà saisi n'a pas de résultats affichés
+    void montrer(const QString &texte); // dont les résultats sont déjà demandés
     bool fermer();              // faux si elle n'était pas ouverte
     void compter(int courant, int total, bool finie);
 

@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QStyledItemDelegate>
+#include <QTextLayout>
 #include <algorithm>
 #include <utility>
 
@@ -82,7 +83,10 @@ void ListeArbre::mesurer()
     m_numero = fois(font(), 13.0 / 14);
     const int h = fontMetrics().height();
     m_ligne = std::max(28, h + 8);
-    m_fiche = std::max(COUVERTURE_H + 8, h + INTERLIGNE + QFontMetrics(m_petit).height() + 4);
+    const int petit = QFontMetrics(m_petit).height();
+    m_fiche = std::max(COUVERTURE_H + 8, h + INTERLIGNE + petit + 4);
+    m_passage = 2 * petit + 10;
+    m_secondaire = petit + 10;
 }
 
 void ListeArbre::changeEvent(QEvent *e)
@@ -94,7 +98,11 @@ void ListeArbre::changeEvent(QEvent *e)
     }
 }
 
-int ListeArbre::hauteur(const QModelIndex &i) const { return i.siblingAtColumn(0).data(RoleFichier).isValid() ? m_fiche : m_ligne; }
+int ListeArbre::hauteur(const QModelIndex &index) const
+{
+    const QModelIndex i = index.siblingAtColumn(0);
+    return i.data(RoleFichier).isValid() ? m_fiche : i.data(RoleExtrait).isValid() ? m_passage : i.data(RolePetite).toBool() ? m_secondaire : m_ligne;
+}
 
 int ListeArbre::niveau(const QModelIndex &i) const
 {
@@ -132,6 +140,14 @@ void ListeArbre::drawRow(QPainter *g, const QStyleOptionViewItem &o, const QMode
     const QRect r(x, ligne.top(), ligne.right() + 1 - DROITE - x, ligne.height());
     if (i.data(RoleFichier).isValid())
         return dessinerFichier(g, r, i, nom, encre);
+    if (i.data(RoleExtrait).isValid())
+        return dessinerPassage(g, r, i);
+    if (i.data(RolePetite).toBool()) {
+        g->setFont(m_petit);
+        g->setPen(c.doux);
+        g->drawText(r, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(m_petit).elidedText(i.data().toString(), Qt::ElideRight, r.width()));
+        return;
+    }
 
     if (model()->hasChildren(i))
         Style::chevron(g, QRectF(x, r.top(), CHEVRON, r.height()), isExpanded(i) ? Qt::DownArrow : Qt::RightArrow, c.doux);
@@ -146,6 +162,36 @@ void ListeArbre::drawRow(QPainter *g, const QStyleOptionViewItem &o, const QMode
     g->setFont(nom);
     g->setPen(encre);
     g->drawText(texte, Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(nom).elidedText(i.data().toString(), Qt::ElideRight, texte.width()));
+}
+
+// La page, puis l'extrait, sur deux lignes ; les mots trouvés ressortent.
+void ListeArbre::dessinerPassage(QPainter *g, const QRect &r, const QModelIndex &i) const
+{
+    const Couleurs &c = Theme::couleurs();
+    const QString titre = QFontMetrics(m_petit).elidedText(i.data().toString(), Qt::ElideRight, r.width() * 2 / 3) + QStringLiteral("   ");
+    const auto format = [](qsizetype debut, qsizetype longueur, const QColor &couleur, int graisse) {
+        QTextLayout::FormatRange f;
+        f.start = int(debut);
+        f.length = int(longueur);
+        f.format.setForeground(couleur);
+        f.format.setFontWeight(graisse);
+        return f;
+    };
+    QList<QTextLayout::FormatRange> formats{format(0, titre.size(), c.accent, QFont::DemiBold)};
+    for (const auto &[debut, longueur] : i.data(RoleMots).value<QVector<std::pair<int, int>>>())
+        formats << format(titre.size() + debut, longueur, c.encre, QFont::Bold);
+    QTextLayout l(titre + i.data(RoleExtrait).toString(), m_petit);
+    l.setFormats(formats);
+    l.beginLayout();
+    const int h = QFontMetrics(m_petit).height();
+    for (int n = 0; n < 2; ++n)
+        if (QTextLine ligne = l.createLine(); ligne.isValid()) {
+            ligne.setLineWidth(r.width());
+            ligne.setPosition({0, double(n * h)});
+        }
+    l.endLayout();
+    g->setPen(c.doux);
+    l.draw(g, QPointF(r.left(), r.top() + (r.height() - 2 * h) / 2.0));
 }
 
 // Couverture, puis le nom et son type, et l'avancement dessous.
@@ -228,7 +274,7 @@ bool ListeArbre::viewportEvent(QEvent *e)
 bool ListeArbre::surChevron(const QPoint &p) const
 {
     const QModelIndex i = indexAt(p).siblingAtColumn(0);
-    if (!i.isValid() || !model()->hasChildren(i))
+    if (!i.isValid() || !model()->hasChildren(i) || i.data(RoleFichier).isValid())
         return false;
     const int x = debut(niveau(i));
     return p.x() >= x - 5 && p.x() < x + CHEVRON + 4;
@@ -245,6 +291,8 @@ static QMouseEvent dansLaLigne(const QTreeWidget *a, const QMouseEvent *e)
 
 void ListeArbre::mousePressEvent(QMouseEvent *e)
 {
+    if (m_genre == Sommaire && e->button() != Qt::LeftButton)
+        return; // le titre en évidence reste celui de la page affichée
     m_chevron = e->button() == Qt::LeftButton && surChevron(e->position().toPoint());
     if (m_chevron) {
         const QModelIndex i = indexAt(e->position().toPoint()).siblingAtColumn(0);
@@ -257,6 +305,11 @@ void ListeArbre::mousePressEvent(QMouseEvent *e)
 
 void ListeArbre::mouseReleaseEvent(QMouseEvent *e)
 {
+    if (m_genre == Sommaire && e->button() == Qt::MiddleButton) {
+        if (auto *i = itemAt(e->position().toPoint()))
+            emit clicMolette(i);
+        return;
+    }
     if (std::exchange(m_chevron, false))
         return;
     QMouseEvent x = dansLaLigne(this, e);

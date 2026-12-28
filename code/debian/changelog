@@ -1,3 +1,31 @@
+pdfcoffre (0.3.0) noble; urgency=medium
+
+  * Recherche dans le texte de tous les PDF et markdown d'un coffre
+    (Ctrl+Alt+F), avec la page et un extrait de chaque passage.
+  * Liens vers une autre page du PDF : aperçu quand la souris s'y arrête ;
+    ouverture à côté (clic avec la molette) ou dans un nouvel onglet
+    (clic droit).
+  * Barre de division : un trait montre le milieu pendant qu'elle est tirée, et
+    elle s'y arrête ; un double-clic l'y remet.
+  * Noms plus clairs : « Page double » (deux pages côte à côte), « Document
+    scindé » (double vue), « Fenêtre scindée » (fenêtre en deux) et « Inverser
+    la couleur des pages ».
+  * « Pages impaires à gauche » est aussi dans le menu du clic droit.
+  * Menu « Aide » : prise en main (F1), signaler un problème, à propos.
+  * Imprimer (Ctrl+P) un PDF ou un markdown, sur une imprimante ou dans un
+    fichier.
+  * Enregistrer une copie (Ctrl+S) : l'original n'est jamais modifié.
+  * Propriétés du fichier (Alt+Entrée) : titre, auteur, pages, format, taille,
+    emplacement.
+  * Tout sélectionner (Ctrl+A).
+  * Rouvrir le dernier onglet fermé (Ctrl+Maj+T), à sa place et à sa page.
+  * Effacer l'historique : les PDF récents et, au choix, les pages lues.
+  * Les boîtes de dialogue de Qt sont en français.
+  * Corrigé : plantage rare au démarrage, quand plusieurs PDF s'ouvrent au même
+    instant.
+
+ -- Al <al@localhost>  Mon, 28 Dec 2026 21:51:22 +0100
+
 pdfcoffre (0.2.0) noble; urgency=medium
 
   * Fenêtre en deux (icône en haut à gauche, Maj+V, « Ouvrir à côté », ou un

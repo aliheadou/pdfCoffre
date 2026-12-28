@@ -1,4 +1,5 @@
 #pragma once
+#include <QDateTime>
 #include <QImage>
 #include <QMetaType>
 #include <QRectF>
@@ -8,11 +9,12 @@
 #include <QVector>
 
 // Destination dans un PDF. page : à partir de 0, -1 si inconnue.
-// haut : fraction de la hauteur de la page, -1 si non précisée.
+// haut, gauche : fractions de la page, -1 si non précisées.
 struct PdfDest {
     int page = -1;
     double haut = -1;
     QString nom;
+    double gauche = -1;
 };
 
 struct PdfLien {
@@ -42,6 +44,13 @@ struct PdfInfos {
     int nbPages() const { return int(tailles.size()); }
 };
 
+// Ce que le PDF dit de lui-même ; un texte vide ou une date nulle : rien.
+struct PdfProprietes {
+    QString titre, auteur, sujet, motsCles, logiciel, producteur, version;
+    QDateTime cree, modifie;
+    bool protege = false; // chiffré, avec ou sans mot de passe à saisir
+};
+
 struct PdfMot {
     QString texte;
     QRectF boite; // en points
@@ -60,5 +69,6 @@ struct PdfRendu {
 };
 
 Q_DECLARE_METATYPE(PdfInfos)
+Q_DECLARE_METATYPE(PdfProprietes)
 Q_DECLARE_METATYPE(PdfDest)
 Q_DECLARE_METATYPE(PdfRendu)

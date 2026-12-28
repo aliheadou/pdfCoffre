@@ -1,4 +1,5 @@
 #pragma once
+#include "Arborescence.h"
 #include "OngletMarkdown.h"
 #include "OngletPdf.h"
 #include "coffre/Coffre.h"
@@ -12,10 +13,11 @@
 #include <functional>
 
 class Accueil;
-class Arborescence;
 struct EtatFenetre;
 class QAction;
+class QDialog;
 class QMenu;
+class QPrinter;
 class QSplitter;
 class QStackedWidget;
 class Bande;
@@ -57,7 +59,7 @@ public:
     void annoncerChangements(const Changements &c); // après « Actualiser »
     Arborescence *arborescence() const { return m_arborescence; }
 
-    // --- Fenêtre en deux : deux côtés, chacun avec ses onglets ---
+    // --- Fenêtre scindée : deux côtés, chacun avec ses onglets ---
     // Le côté actif est le dernier où l'on a cliqué : il reçoit les commandes et
     // les fichiers ouverts. Celui de droite peut être vide : il attend un fichier.
     bool enDeux() const { return m_enDeux; }
@@ -68,7 +70,7 @@ public:
     Onglet *montre(int cote) const; // l'onglet affiché de ce côté ; nullptr s'il est vide
     // De l'autre côté, en coupant la fenêtre au besoin. modele : l'onglet, sur ce
     // fichier, au même endroit duquel l'ouvrir ; sinon le dernier lu.
-    void ouvrirACote(const QString &chemin, const Onglet *modele = nullptr);
+    Onglet *ouvrirACote(const QString &chemin, const Onglet *modele = nullptr);
 
     // cote : celui où le montrer ; sinon celui qui attend un fichier, ou l'actif.
     // S'il y est déjà ouvert, son onglet est montré ; ouvert de l'autre côté
@@ -82,11 +84,20 @@ public:
     Onglet *affiche() const;    // l'onglet affiché du côté actif, quel que soit son type
     int nbOnglets() const;      // des deux côtés
     void suivreLien(OngletPdf *origine, const PdfLien &lien);
+    void ouvrirVoisin(OngletPdf *o, const PdfDest &dest);
     // Passe d'un PDF ouvert à l'autre, dans l'ordre où ils ont été consultés.
     void pdfPrecedent();
     void pdfSuivant();
     void basculerPleinEcran();
     void basculerMenu(); // la touche Alt
+
+    // --- Le fichier affiché ---
+    void enregistrerCopie();
+    void imprimer();
+    // Le dernier onglet fermé, à sa place et au même endroit du fichier.
+    void rouvrirOnglet();
+    void effacerHistorique();
+    void prendreEnMain(); // la page d'aide
 
 protected:
     void closeEvent(QCloseEvent *) override;
@@ -105,6 +116,9 @@ protected:
     virtual QString choisirDossier(const QString &titre, const QString &depart);
     virtual std::optional<Coffre> editerCoffre(const Coffre &coffre);
     virtual QString saisirNom(const QString &actuel); // vide : renoncer
+    virtual QString demanderCopie(const QString &nom); // où l'enregistrer ; vide : renoncer
+    virtual bool choisirImpression(QPrinter &imprimante, int pages); // pages : 0 si inconnu
+    virtual std::optional<bool> demanderEffacement(); // vrai : les positions aussi ; nul : renoncer
 
 private:
     struct Commande {
@@ -121,7 +135,7 @@ private:
     };
     QVector<Commande> commandes();
     void construireMenus();
-    void menuFichier(Onglet *o, const QPoint &ecran, const std::function<void()> &suivreLien, const std::function<void()> &copierLien);
+    void menuFichier(Onglet *o, const QPoint &ecran, const ActionsLien &lien);
     QVector<QAction *> ajouterCoffres(QMenu *m); // la liste, le coffre actuel coché
     void choisirFichiers();
     void fermer(Onglet *o);
@@ -130,6 +144,7 @@ private:
     void majTitre();
     void menuCoffres();
     void choisirFichier(const QString &chemin);
+    void chercherDansLeCoffre(Arborescence::Recherche ou);
     void majCouverture(Onglet *o); // dans la barre d'onglets
     void disposer();
     void majPage();
@@ -160,6 +175,7 @@ private:
     void retenirDivision(); // avant de recoller
     void retrouverDivision();
     void partager();
+    int milieu() const; // largeur du côté gauche qui donne partout la même largeur aux pages
     void majCotes();
     void menuOnglet(Onglets *cote, const QPoint &p);
     void suivreFichiers(OngletMarkdown *origine, const QStringList &fichiers, const QString &ancre);
@@ -179,10 +195,10 @@ private:
     Bande *m_icones;
     bool m_arbreVoulu = true;
     QSplitter *m_coupe; // entre les deux côtés
-    std::array<Onglets *, 2> m_cotes; // de gauche à droite ; le second est caché si la fenêtre n'est pas en deux
+    std::array<Onglets *, 2> m_cotes; // de gauche à droite ; le second est caché si la fenêtre n'est pas scindée
     Onglets *m_onglets; // le côté actif
     bool m_enDeux = false;
-    // La dernière fenêtre en deux, pour la retrouver : les onglets de droite, et
+    // La dernière fenêtre scindée, pour la retrouver : les onglets de droite, et
     // celui qui était affiché à gauche. Fermé puis rouvert, un fichier reprend sa place.
     struct Place {
         QPointer<Onglet> onglet; // nul s'il a été fermé
@@ -191,6 +207,14 @@ private:
         bool droite, affiche;
     };
     QVector<Place> m_division;
+    struct Ferme {
+        QString chemin;
+        QJsonObject etat; // voir Onglet::etatCopie()
+        bool droite;      // de quel côté
+        int rang;         // dans sa barre
+    };
+    QVector<Ferme> m_fermes; // le dernier à la fin
+    QPointer<QDialog> m_aide;
     bool m_range = false; // des onglets changent de côté : leurs signaux ne comptent pas
     QTimer m_etiquettes;  // titres et couvertures des onglets à mettre à jour
     QToolButton *m_bPrecedent, *m_bSuivant, *m_bACote;

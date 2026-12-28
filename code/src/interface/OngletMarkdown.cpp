@@ -1,12 +1,13 @@
 #include "OngletMarkdown.h"
 #include "Bande.h"
 #include "BarreRecherche.h"
+#include "EnFond.h"
 #include "Icones.h"
 #include "ListeArbre.h"
+#include "Proprietes.h"
 #include "markdown/LiensMd.h"
 #include "pdf/Guetteur.h"
 #include "reglages/Lecture.h"
-#include <QCoreApplication>
 #include <QClipboard>
 #include <QEvent>
 #include <QFile>
@@ -16,11 +17,9 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QMenu>
-#include <QPointer>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QStackedWidget>
-#include <QThreadPool>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <algorithm>
@@ -30,19 +29,6 @@ namespace {
 constexpr qint64 MAX_FICHIER = 8 << 20; // au-delà, ce n'est plus un texte à lire
 constexpr int MAX_IMAGE = 2000;         // pixels de large, gardés en mémoire
 enum { RoleFeuille = Qt::UserRole };
-
-// Travaille hors du fil de l'interface, puis rend le résultat si l'onglet existe encore.
-template <class Travail, class Suite> void enFond(OngletMarkdown *o, Travail travail, Suite suite)
-{
-    QThreadPool::globalInstance()->start([garde = QPointer<OngletMarkdown>(o), travail, suite] {
-        const auto r = travail();
-        if (auto *app = QCoreApplication::instance())
-            QMetaObject::invokeMethod(app, [garde, suite, r] {
-                if (garde)
-                    suite(r);
-            }, Qt::QueuedConnection);
-    });
-}
 
 QImage lireImage(const QString &chemin)
 {
@@ -219,6 +205,8 @@ void OngletMarkdown::construire()
     });
 }
 
+void OngletMarkdown::montrerProprietes() { (new Proprietes(m_chemin, window()))->open(); }
+
 // --- Lecture du fichier ---
 
 void OngletMarkdown::suivreFichier(bool oui)
@@ -340,6 +328,8 @@ void OngletMarkdown::recevoir(const Version &v, bool vide)
     }
     if (m_ancre)
         allerAncre(*std::exchange(m_ancre, {}));
+    if (const auto passage = std::exchange(m_passage, {}))
+        passage();
     m_avant.clear();
     majHistorique();
     if (enLecture()) {
@@ -467,11 +457,11 @@ void OngletMarkdown::suivreLien(const QString &lien, bool wiki)
 void OngletMarkdown::demanderMenu(const QPoint &ecran, const QString &lien, bool wiki)
 {
     if (lien.isEmpty())
-        return emit menuDemande(ecran, {}, {});
+        return emit menuDemande(ecran, {});
     std::function<void()> copier;
     if (Markdown::analyser(lien, wiki).genre != Markdown::Cible::Ici)
         copier = [this, lien, wiki] { copierLien(lien, wiki); };
-    emit menuDemande(ecran, [this, lien, wiki] { suivreLien(lien, wiki); }, copier);
+    emit menuDemande(ecran, {[this, lien, wiki] { suivreLien(lien, wiki); }, copier, {}, {}});
 }
 
 void OngletMarkdown::copierLien(const QString &lien, bool wiki)
@@ -608,6 +598,19 @@ void OngletMarkdown::suivreSommaire()
 }
 
 // --- Outils ---
+
+void OngletMarkdown::montrerPassage(const QString &recherche, const QStringList &termes, int page)
+{
+    if (!m_charge) {
+        m_passage = [=, this] { montrerPassage(recherche, termes, page); };
+        return;
+    }
+    retenir();
+    if (page < m_document->feuilles.size())
+        m_vue->montrer(page);
+    m_recherche->montrer(recherche);
+    m_vue->chercherPassage(termes, page);
+}
 
 void OngletMarkdown::ouvrirRecherche() { m_recherche->ouvrir(m_vue->nbResultats() == 0); }
 bool OngletMarkdown::fermerRecherche() { return m_recherche->fermer(); }

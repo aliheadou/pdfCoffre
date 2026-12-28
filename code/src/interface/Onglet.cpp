@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QMenu>
 #include <algorithm>
 
 QString Onglet::texteFil(const QString &chemin, const QString &remarque)
@@ -22,4 +23,17 @@ void Onglet::reprendreLecture(qint64 quand)
 {
     m_lu = std::min(quand, QDateTime::currentMSecsSinceEpoch());
     s_dernier = std::max(s_dernier, m_lu);
+}
+
+void ActionsLien::remplir(QMenu *m, QObject *contexte) const
+{
+    m->addAction(Onglet::tr("Ouvrir le lien"), contexte, suivre);
+    if (enFace)
+        m->addAction(Onglet::tr("Ouvrir à côté") + u'\t' + Onglet::tr("Clic molette"), contexte, enFace);
+    if (dansOnglet)
+        m->addAction(Onglet::tr("Ouvrir dans un nouvel onglet"), contexte, dansOnglet);
+    auto *a = m->addAction(Onglet::tr("Copier le lien"));
+    a->setEnabled(bool(copier));
+    if (copier)
+        QObject::connect(a, &QAction::triggered, contexte, copier);
 }

@@ -19,6 +19,7 @@ public:
 
     void demander(const QString &pdf); // répond toujours par prete(), sauf abandon
     void abandonner();
+    static void effacer(); // toutes celles qui sont gardées
     static QString fichier(const QString &pdf, Format format = Grande); // où elle est gardée
 
 signals:

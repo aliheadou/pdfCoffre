@@ -2,12 +2,15 @@
 #include "Fiches.h"
 #include "Icones.h"
 #include "ListeArbre.h"
+#include "Milieu.h"
 #include "PanneauPdf.h"
+#include "Proprietes.h"
 #include "pdf/Liens.h"
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QJsonObject>
+#include <QMenu>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QTreeWidget>
@@ -16,6 +19,25 @@
 
 namespace {
 enum { RoleDest = Qt::UserRole, RoleFichier, RoleAdresse };
+
+std::optional<PdfLien> lienDuTitre(const QTreeWidgetItem *i) // du sommaire
+{
+    if (!i)
+        return {};
+    PdfLien lien;
+    lien.dest = i->data(0, RoleDest).value<PdfDest>();
+    const QString fichier = i->data(0, RoleFichier).toString(), adresse = i->data(0, RoleAdresse).toString();
+    if (!fichier.isEmpty()) {
+        lien.genre = PdfLien::AutrePdf;
+        lien.cible = fichier;
+    } else if (!adresse.isEmpty()) {
+        lien.genre = PdfLien::Adresse;
+        lien.cible = adresse;
+    } else if (lien.dest.page < 0) {
+        return {};
+    }
+    return lien;
+}
 }
 
 OngletPdf::OngletPdf(const QString &chemin, const std::optional<PdfDest> &dest, QWidget *parent) : Onglet(chemin, parent)
@@ -26,32 +48,39 @@ OngletPdf::OngletPdf(const QString &chemin, const std::optional<PdfDest> &dest, 
     m_sommaire = new ListeArbre(ListeArbre::Sommaire, this);
     m_sommaire->hide();
     m_partage = new QSplitter(this);
+    new Milieu(m_partage, [this] { return largeurGauche(0.5); });
     auto *l = new QVBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
     l->addWidget(m_partage);
 
     connect(m_aSommaire, &QAction::toggled, this, &OngletPdf::montrerSommaire);
     connect(m_sommaire, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *i) {
-        PdfLien lien;
-        lien.dest = i->data(0, RoleDest).value<PdfDest>();
-        const QString fichier = i->data(0, RoleFichier).toString(), adresse = i->data(0, RoleAdresse).toString();
-        if (!fichier.isEmpty()) {
-            lien.genre = PdfLien::AutrePdf;
-            lien.cible = fichier;
-        } else if (!adresse.isEmpty()) {
-            lien.genre = PdfLien::Adresse;
-            lien.cible = adresse;
-        } else if (lien.dest.page < 0) {
-            return;
+        if (const auto lien = lienDuTitre(i)) {
+            vue()->setFocus();
+            emit lienActive(*lien);
         }
-        vue()->setFocus();
-        emit lienActive(lien);
+    });
+    connect(m_sommaire, &ListeArbre::clicMolette, this, [this](QTreeWidgetItem *i) {
+        if (const auto lien = lienDuTitre(i)) {
+            vue()->setFocus();
+            suivreEnFace(*lien);
+        }
+    });
+    m_sommaire->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_sommaire, &QWidget::customContextMenuRequested, this, [this](const QPoint &p) {
+        const auto lien = lienDuTitre(m_sommaire->itemAt(p));
+        if (!lien)
+            return;
+        auto *m = new QMenu(this);
+        m->setAttribute(Qt::WA_DeleteOnClose);
+        actions(*lien).remplir(m, this);
+        m->popup(m_sommaire->viewport()->mapToGlobal(p));
     });
     connect(m_partage, &QSplitter::splitterMoved, this, [this] {
         const auto t = m_partage->sizes();
         const int s = placeSommaire();
         if (doubleVue() && t[0] + t[1] > s)
-            m_part = std::clamp(double(t[0] - s) / (t[0] + t[1] - s), 0.1, 0.9);
+            m_part = t[0] == largeurGauche(0.5) ? 0.5 : std::clamp(double(t[0] - s) / (t[0] + t[1] - s), 0.1, 0.9);
         m_enregistrer.start();
     });
     m_enregistrer.setSingleShot(true);
@@ -94,6 +123,10 @@ PanneauPdf *OngletPdf::ajouterPanneau()
         activer(p);
         emit lienActive(lien);
     });
+    connect(p, &PanneauPdf::lienEnFace, this, [this, p](const PdfLien &lien) {
+        activer(p);
+        suivreEnFace(lien);
+    });
     connect(p, &PanneauPdf::menuDemande, this, [this, p](const QPoint &ecran, const std::optional<PdfLien> &lien) {
         activer(p); // le menu agit sur la moitié où l'on clique
         demanderMenu(ecran, lien);
@@ -133,15 +166,29 @@ PanneauPdf *OngletPdf::ajouterPanneau()
 
 void OngletPdf::demanderMenu(const QPoint &ecran, const std::optional<PdfLien> &lien)
 {
-    if (!lien)
-        return emit menuDemande(ecran, {}, {});
-    std::function<void()> copier;
-    if (lien->genre != PdfLien::Interne && lien->genre != PdfLien::Action)
-        copier = [cible = lien->cible, chemin = m_chemin] {
+    emit menuDemande(ecran, lien ? actions(*lien) : ActionsLien());
+}
+
+ActionsLien OngletPdf::actions(const PdfLien &lien)
+{
+    ActionsLien a;
+    a.suivre = [this, lien] { emit lienActive(lien); };
+    if (lien.genre == PdfLien::Interne && lien.dest.page >= 0) {
+        a.enFace = [this, lien] { montrerEnFace(lien.dest); };
+        a.dansOnglet = [this, lien] { emit lienDansOnglet(lien.dest); };
+    } else if (lien.genre != PdfLien::Interne && lien.genre != PdfLien::Action) {
+        a.copier = [cible = lien.cible, chemin = m_chemin] {
             const CibleLien c = analyserLien(cible, chemin);
             QGuiApplication::clipboard()->setText(c.chemin.isEmpty() ? cible : c.chemin);
         };
-    emit menuDemande(ecran, [this, l = *lien] { emit lienActive(l); }, copier);
+    }
+    return a;
+}
+
+void OngletPdf::suivreEnFace(const PdfLien &lien)
+{
+    const auto a = actions(lien);
+    (a.enFace ? a.enFace : a.suivre)();
 }
 
 // La seconde vue est lue après la première, avec le même mot de passe : il
@@ -180,7 +227,7 @@ void OngletPdf::definirChemin(const QString &chemin)
     enregistrerPosition();
 }
 
-// --- Double vue ---
+// --- Document scindé ---
 
 PdfVue *OngletPdf::moitie(int i) const { return m_panneaux[i]->vue(); }
 int OngletPdf::moitieActive() const { return int(m_panneaux.indexOf(m_actif)); }
@@ -224,6 +271,17 @@ void OngletPdf::basculerDouble()
         dedoubler(m_actif->lecture());
 }
 
+void OngletPdf::montrerEnFace(const PdfDest &d)
+{
+    if (doubleVue()) {
+        activer(m_actif == m_panneaux.first() ? m_panneaux.last() : m_panneaux.first());
+        m_actif->retenir();
+    } else {
+        dedoubler(m_actif->lecture());
+    }
+    m_actif->allerADest(d);
+}
+
 void OngletPdf::dedoubler(const PositionLecture &position)
 {
     PanneauPdf *avant = m_actif, *p = ajouterPanneau();
@@ -265,9 +323,15 @@ void OngletPdf::partager()
 {
     if (!doubleVue())
         return;
-    const int total = m_partage->width() - m_partage->handleWidth(), s = placeSommaire();
     m_aPartager = !isVisible(); // largeur pas encore connue
-    m_partage->setSizes({s + qRound((total - s) * m_part), qRound((total - s) * (1 - m_part))});
+    const int gauche = largeurGauche(m_part);
+    m_partage->setSizes({gauche, m_partage->width() - m_partage->handleWidth() - gauche});
+}
+
+int OngletPdf::largeurGauche(double part) const
+{
+    const int total = m_partage->width() - m_partage->handleWidth(), s = placeSommaire();
+    return total - qRound((total - s) * (1 - part));
 }
 
 void OngletPdf::resizeEvent(QResizeEvent *) { partager(); }
@@ -312,7 +376,7 @@ QString OngletPdf::endroit() const
 void OngletPdf::imiter(const Onglet &autre)
 {
     const auto &x = static_cast<const OngletPdf &>(autre);
-    m_motDePasse = x.m_panneaux.first()->motDePasse();
+    m_motDePasse = x.motDePasse();
     m_actif->appliquer(x.m_actif->lecture(), true);
     m_endroit = x.endroit();
 }
@@ -335,6 +399,40 @@ void OngletPdf::restaurerCopie(const QJsonObject &o)
     reprendreLecture(qint64(o[u"lu"].toDouble()));
 }
 
+// --- Propriétés ---
+
+void OngletPdf::montrerProprietes()
+{
+    const auto montrer = [this](const PdfProprietes &p) {
+        auto *d = new Proprietes(m_chemin, window());
+        const PdfInfos &i = vue()->infos();
+        d->ajouter(tr("Titre :"), p.titre);
+        d->ajouter(tr("Auteur :"), p.auteur);
+        d->ajouter(tr("Sujet :"), p.sujet);
+        d->ajouter(tr("Mots-clés :"), p.motsCles);
+        if (i.nbPages() > 0) {
+            d->ajouter(tr("Pages :"), QString::number(i.nbPages()));
+            const bool pareilles = std::all_of(i.tailles.begin(), i.tailles.end(), [&](const QSizeF &t) { return Proprietes::format(t) == Proprietes::format(i.tailles.first()); });
+            d->ajouter(tr("Format :"), pareilles ? Proprietes::format(i.tailles.first())
+                                                 : tr("%1, page affichée").arg(Proprietes::format(i.tailles.value(vue()->pageCourante()))));
+        }
+        d->ajouter(tr("Créé :"), Proprietes::date(p.cree));
+        QStringList logiciels{p.logiciel, p.producteur};
+        logiciels.removeAll(QString());
+        logiciels.removeDuplicates();
+        d->ajouter(tr("Créé avec :"), logiciels.join(QStringLiteral(", ")));
+        if (!p.version.isEmpty())
+            d->ajouter(tr("Version :"), p.protege ? tr("PDF %1, chiffré").arg(p.version) : tr("PDF %1").arg(p.version));
+        d->open();
+    };
+    if (!estCharge())
+        return montrer({});
+    connect(m_actif, &PanneauPdf::proprietes, this, montrer, Qt::SingleShotConnection);
+    m_actif->demanderProprietes();
+}
+
+QString OngletPdf::motDePasse() const { return m_panneaux.first()->motDePasse(); }
+
 // --- Vue active ---
 
 PdfVue *OngletPdf::vue() const { return m_actif->vue(); }
@@ -350,6 +448,7 @@ bool OngletPdf::aSuivant() const { return m_actif->aSuivant(); }
 void OngletPdf::ouvrirRecherche() { m_actif->ouvrirRecherche(); }
 bool OngletPdf::fermerRecherche() { return m_actif->fermerRecherche(); }
 void OngletPdf::resultat(bool avant) { m_actif->resultat(avant); }
+void OngletPdf::montrerPassage(const QString &recherche, const QStringList &termes, int page) { m_actif->montrerPassage(recherche, termes, page); }
 void OngletPdf::saisirPage() { m_actif->saisirPage(); }
 
 void OngletPdf::masquerOutils(bool oui)

@@ -5,8 +5,10 @@
 #include <QMap>
 #include <QSet>
 #include <QTimer>
+#include <limits>
 #include <optional>
 
+class Apercu;
 class PdfTravail;
 
 // Affichage continu des pages d'un PDF.
@@ -51,13 +53,16 @@ public:
     void allerADest(const PdfDest &d);
 
     void chercher(const QString &texte);
+    // Surligne tous ces termes, et montre le premier de cette page.
+    void chercherPassage(const QStringList &termes, int page);
     void resultatSuivant(bool avant);
     int nbResultats() const { return m_nbResultats; }
     int resultatCourant() const; // à partir de 1, 0 si aucun
 
     QString texteSelectionne() const;
     bool aSelection() const { return m_debut.page >= 0 && m_debut != m_bout; }
-    void copier();
+    void toutSelectionner();
+    void copier(); // page par page, si le texte n'est pas encore connu
 
     qsizetype memoireImages() const;
     bool pageRendue(int page) const;
@@ -67,9 +72,11 @@ signals:
     void pageChangee(int page);
     void zoomChange();
     void lienActive(const PdfLien &lien);
+    void lienEnFace(const PdfLien &lien); // clic avec la molette : garder cette page visible
     void menuDemande(const QPoint &ecran, const std::optional<PdfLien> &lien); // clic droit, sur ce lien
     void vaSauter(); // juste avant un déplacement à garder dans l'historique
     void rechercheChangee(bool finie);
+    void copieAvance(int pages, int total); // une copie longue ; 0 page sur 0 : plus aucune
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -82,12 +89,17 @@ protected:
     void mouseDoubleClickEvent(QMouseEvent *) override;
     void keyPressEvent(QKeyEvent *) override;
     void contextMenuEvent(QContextMenuEvent *) override;
+    bool viewportEvent(QEvent *) override;
 
 private:
     // perime : fait avec une version précédente du fichier
     struct Rendu { QImage image; double echelle = 0; QRect zone; bool inverse = false; bool perime = false; };
     struct Repere { int page = -1; int mot = -1; int lettre = 0; // position entre deux lettres
         auto operator<=>(const Repere &) const = default; };
+    static constexpr int FIN = std::numeric_limits<int>::max(); // dernier mot, ou dernière lettre
+    QString texteSelectionne(int page) const;
+    void poursuivreCopie();
+    void arreterCopie();
 
     struct Rangee { int premiere = 0, derniere = 0; double y = 0, hauteur = 0; };
 
@@ -112,13 +124,16 @@ private:
     void nettoyer(int premiere, int derniere);
     void surveiller();
     const PdfLien *lienSous(QPoint p) const;
+    void survolerLien(const PdfLien *lien, QPoint p);
     Repere repereSous(QPoint p);
     void etendreSelection(QPoint p);
     void demanderMots(int page);
+    void lancerRecherche(int depart);
     void montrerResultat();
     QVector<QRectF> zonesSelection(int page) const;
 
     PdfTravail *m_travail;
+    Apercu *m_apercu;
     PdfInfos m_infos;
     Mode m_mode = Largeur;
     double m_zoom = 1;
@@ -141,10 +156,15 @@ private:
     QHash<int, QVector<PdfMot>> m_mots;
     QSet<int> m_motsDemandes;
 
-    QPoint m_appui;
+    QPoint m_appui, m_molette;
     bool m_glisse = false, m_bouton = false;
     Repere m_debut, m_bout;
-    bool m_copieEnAttente = false;
+    struct Copie {
+        int page; // la prochaine à ajouter
+        QString texte = {};
+        bool demandee = false; // lue seulement pour la copie
+    };
+    std::optional<Copie> m_copie; // en cours
     QTimer m_defilement;
 
     int m_numero = 0;
@@ -152,8 +172,8 @@ private:
     int m_nbResultats = 0;
     int m_resPage = -1, m_resIndice = -1;
     bool m_attendPremier = false, m_finie = true;
-    int m_departRecherche = 0;
-    QString m_cherche;
+    QStringList m_termes; // cherchés
+    bool m_passage = false, m_aMontrer = false; // voir chercherPassage() ; pas encore trouvé
     int m_ancienPage = -1, m_ancienIndice = 0; // résultat à retrouver après un rechargement
 
     // Position voulue quand une nouvelle version, plus courte, ne la contient plus.

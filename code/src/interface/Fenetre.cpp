@@ -1,19 +1,25 @@
 #include "Fenetre.h"
 #include "Accueil.h"
+#include "Aide.h"
 #include "Arborescence.h"
 #include "Bande.h"
 #include "EditeurCoffre.h"
+#include "EnFond.h"
 #include "Fiches.h"
 #include "Icones.h"
+#include "Milieu.h"
 #include "Onglets.h"
 #include "Seance.h"
+#include "Sortie.h"
 #include "Style.h"
 #include "Theme.h"
 #include "markdown/LiensMd.h"
 #include "pdf/Liens.h"
+#include "pdf/Vignettes.h"
 #include "reglages/Lecture.h"
 #include "reglages/Session.h"
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDesktopServices>
 #include <QFileDialog>
@@ -23,6 +29,8 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QPrintDialog>
+#include <QPrinter>
 #include <QProcess>
 #include <QPushButton>
 #include <QScopedValueRollback>
@@ -30,9 +38,11 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QWindow>
 #include <QShortcut>
 #include <QSplitter>
+#include <QStandardPaths>
 #include <QStackedWidget>
 #include <QTabBar>
 #include <QTimer>
@@ -50,6 +60,7 @@ QString vraiChemin(const QString &chemin) // sans lien symbolique, si le fichier
     return c.isEmpty() ? QDir::cleanPath(f.absoluteFilePath()) : c;
 }
 
+constexpr int MAX_FERMES = 30; // onglets que l'on peut rouvrir
 constexpr int LARGEUR_MIN = 250; // du panneau de gauche : la place de ses icônes
 
 QString nomTouche(const QKeySequence &t)
@@ -57,7 +68,7 @@ QString nomTouche(const QKeySequence &t)
     QString s = t.toString(QKeySequence::PortableText);
     for (const auto &[de, vers] : {std::pair{"Shift", "Maj"}, {"PgDown", "Page suivante"}, {"PgUp", "Page précédente"}, {"Left", "Gauche"},
                                    {"Right", "Droite"}, {"Home", "Début"}, {"End", "Fin"}, {"Esc", "Échap"}, {"Backspace", "Retour arrière"},
-                                   {"Space", "Espace"}})
+                                   {"Space", "Espace"}, {"Return", "Entrée"}})
         s.replace(QLatin1String(de), QString::fromUtf8(vers));
     return s;
 }
@@ -74,6 +85,7 @@ Fenetre::Fenetre(QWidget *parent) : QMainWindow(parent)
     m_partage->addWidget(m_gauche);
     m_coupe = new QSplitter(m_partage);
     m_coupe->setChildrenCollapsible(false);
+    new Milieu(m_coupe, [this] { return milieu(); });
     // Pas tout de suite : pendant qu'un onglet s'en va, les rangs de la barre ne
     // sont plus ceux des onglets.
     m_etiquettes.setSingleShot(true);
@@ -131,6 +143,12 @@ Fenetre::Fenetre(QWidget *parent) : QMainWindow(parent)
     for (const auto *s : {m_partage, m_coupe})
         connect(s, &QSplitter::splitterMoved, this, [] { Seance::instance().noter(); });
     connect(m_arborescence, &Arborescence::fichierChoisi, this, &Fenetre::choisirFichier);
+    connect(m_arborescence, &Arborescence::passageChoisi, this, [this](const QString &chemin, const QString &recherche, const Passage &p, bool aCote) {
+        if (Onglet *o = aCote ? ouvrirACote(chemin) : ouvrirFichier(chemin)) {
+            o->montrerPassage(recherche, p.termes, p.page);
+            o->prendreClavier();
+        }
+    });
     connect(m_arborescence, &Arborescence::ouvrirACote, this, [this](const QString &chemin) { ouvrirACote(chemin); });
     m_arborescence->definirACote([this](const QString &) { return affiche() != nullptr; });
     connect(m_arborescence, &Arborescence::nouveauCoffre, this, &Fenetre::nouveauCoffre);
@@ -168,7 +186,7 @@ Fenetre::Fenetre(QWidget *parent) : QMainWindow(parent)
     auto *apparence = bouton("apparence", tr("Apparence : interface claire ou sombre, pages inversées"));
     apparence->setMenu(Theme::menu(apparence));
     apparence->setPopupMode(QToolButton::InstantPopup);
-    m_bACote = bouton("aCote", tr("Fenêtre en deux : lire un autre fichier à côté (Maj+V)"));
+    m_bACote = bouton("aCote", tr("Fenêtre scindée : lire un autre fichier à côté (Maj+V)"));
     m_bACote->setCheckable(true);
     connect(m_bACote, &QToolButton::clicked, this, &Fenetre::mettreEnDeux);
     ligne->addStretch(1);
@@ -237,6 +255,7 @@ QVector<Fenetre::Commande> Fenetre::commandes()
     };
     const auto unOnglet = [this] { return affiche() != nullptr; };
     const auto unPdf = [this] { return courant() != nullptr; };
+    const auto lisible = [this] { return affiche() && affiche()->estCharge(); };
     const auto unCoffre = [this] { return !m_coffre.id.isEmpty(); };
     const auto plusieurs = [this] { return m_onglets->count() > 1; };
     const auto etat = [this](auto lire) -> std::function<bool()> { return [this, lire] { return courant() && lire(courant()->vue()); }; };
@@ -244,7 +263,8 @@ QVector<Fenetre::Commande> Fenetre::commandes()
     constexpr auto CTRL = Qt::CTRL;
     constexpr auto MAJ = Qt::SHIFT;
     constexpr auto ALT = Qt::ALT;
-    const QString fich = tr("&Fichier"), edit = tr("É&dition"), aff = tr("&Affichage"), depl = tr("Dép&lacement"), cof = tr("&Coffre"), ong = tr("&Onglets");
+    const QString fich = tr("&Fichier"), edit = tr("É&dition"), aff = tr("&Affichage"), depl = tr("Dép&lacement"), cof = tr("&Coffre"), ong = tr("&Onglets"),
+                  aide = tr("A&ide");
     // Aussi dans le menu du clic droit.
     const auto auClicDroit = [](int place, const QString &court, Commande c) {
         c.place = place;
@@ -254,12 +274,20 @@ QVector<Fenetre::Commande> Fenetre::commandes()
     return {
         {fich, tr("Ouvrir un PDF ou un markdown…"), {CTRL | K::Key_O}, [this] { choisirFichiers(); }},
         {fich, tr("Recharger ce fichier"), {CTRL | K::Key_R}, o([](Onglet *x) { x->recharger(); }), unOnglet},
+        {fich, {}},
+        {fich, tr("Enregistrer une copie…"), {CTRL | K::Key_S}, [this] { enregistrerCopie(); }, unOnglet},
+        {fich, tr("Imprimer…"), {CTRL | K::Key_P}, [this] { imprimer(); }, lisible},
+        {fich, tr("Propriétés"), {ALT | K::Key_Return}, o([](Onglet *x) { x->montrerProprietes(); }), unOnglet, {}, {ALT | K::Key_Enter}},
+        {fich, {}},
         {fich, tr("Fermer l'onglet"), {CTRL | K::Key_W}, [this] { fermer(affiche()); }, unOnglet},
+        {fich, tr("Rouvrir le dernier onglet fermé"), {CTRL | MAJ | K::Key_T}, [this] { rouvrirOnglet(); }, [this] { return !m_fermes.isEmpty(); }},
         {fich, {}},
         {fich, tr("Accueil"), {ALT | K::Key_Home}, [] { montrerAccueil(); }},
+        {fich, tr("Effacer l'historique…"), {}, [this] { effacerHistorique(); }},
         {fich, tr("Quitter, en fermant toutes les fenêtres"), {CTRL | K::Key_Q}, [] { QApplication::closeAllWindows(); }},
 
         auClicDroit(0, tr("Copier"), {edit, tr("Copier le texte sélectionné"), {}, touche(K::Key_C, Qt::ControlModifier), [this] { return affiche() && affiche()->aSelection(); }, {}, {}, {CTRL | K::Key_C}}),
+        {edit, tr("Tout sélectionner"), {CTRL | K::Key_A}, o([](Onglet *x) { x->toutSelectionner(); }), lisible},
         {edit, {}},
         auClicDroit(10, tr("Chercher"), {edit, tr("Chercher"), {CTRL | K::Key_F, K::Key_Slash}, o([](Onglet *x) { x->ouvrirRecherche(); }), unOnglet}),
         {edit, tr("Résultat suivant"), {CTRL | K::Key_G, K::Key_F3}, o([](Onglet *x) { x->resultat(true); }), unOnglet},
@@ -280,14 +308,14 @@ QVector<Fenetre::Commande> Fenetre::commandes()
         {aff, tr("Réduire"), {K::Key_Minus, CTRL | K::Key_Minus}, o([](Onglet *x) { x->zoomer(false); }), unOnglet},
         {aff, tr("Taille réelle (100 %)"), {CTRL | K::Key_0}, o([](Onglet *x) { x->tailleReelle(); }), unOnglet},
         {aff, {}},
-        auClicDroit(23, tr("Deux pages côte à côte"), {aff, tr("Deux pages côte à côte"), {K::Key_D}, v([](PdfVue *x) { x->definirDeuxPages(!x->deuxPages()); }), unPdf, etat([](PdfVue *x) { return x->deuxPages(); })}),
-        {aff, tr("Pages impaires à gauche"), {K::Key_O}, v([](PdfVue *x) { x->definirImpaireGauche(!x->impaireGauche()); }), unPdf, etat([](PdfVue *x) { return x->impaireGauche(); })},
+        auClicDroit(23, tr("Page double"), {aff, tr("Page double : deux pages côte à côte"), {K::Key_D}, v([](PdfVue *x) { x->definirDeuxPages(!x->deuxPages()); }), unPdf, etat([](PdfVue *x) { return x->deuxPages(); })}),
+        auClicDroit(24, tr("Pages impaires à gauche"), {aff, tr("Pages impaires à gauche"), {K::Key_O}, v([](PdfVue *x) { x->definirImpaireGauche(!x->impaireGauche()); }), [this] { return courant() && courant()->vue()->deuxPages(); }, etat([](PdfVue *x) { return x->impaireGauche(); })}),
         {aff, tr("Défilement continu"), {K::Key_C}, v([](PdfVue *x) { x->definirContinu(!x->continu()); }), unPdf, etat([](PdfVue *x) { return x->continu(); })},
         {aff, tr("Tourner à gauche"), {CTRL | K::Key_Left}, v([](PdfVue *x) { x->definirRotation(x->rotation() - 1); }), unPdf},
         {aff, tr("Tourner à droite"), {CTRL | K::Key_Right}, v([](PdfVue *x) { x->definirRotation(x->rotation() + 1); }), unPdf},
-        auClicDroit(20, tr("Double vue"), {aff, tr("Double vue : deux passages du même PDF"), {K::Key_V}, p([](OngletPdf *x) { x->basculerDouble(); }), unPdf, [this] { return courant() && courant()->doubleVue(); }}),
-        {aff, tr("Fenêtre en deux : un autre fichier à côté"), {MAJ | K::Key_V}, [this] { mettreEnDeux(!m_enDeux); }, unOnglet, [this] { return m_enDeux; }},
-        auClicDroit(24, tr("Inverser les pages"), {aff, tr("Inverser les pages des PDF (clair sur fond noir)"), {CTRL | K::Key_I}, [] {
+        auClicDroit(20, tr("Document scindé"), {aff, tr("Document scindé : deux passages du même PDF"), {K::Key_V}, p([](OngletPdf *x) { x->basculerDouble(); }), unPdf, [this] { return courant() && courant()->doubleVue(); }}),
+        {aff, tr("Fenêtre scindée : un autre fichier à côté"), {MAJ | K::Key_V}, [this] { mettreEnDeux(!m_enDeux); }, unOnglet, [this] { return m_enDeux; }},
+        auClicDroit(25, tr("Inverser la couleur des pages"), {aff, tr("Inverser la couleur des pages des PDF (clair sur fond noir)"), {CTRL | K::Key_I}, [] {
              auto &t = Theme::instance();
              t.definirPagesInversees(!t.pagesInversees());
          }, {}, [] { return Theme::instance().pagesInversees(); }}),
@@ -314,13 +342,8 @@ QVector<Fenetre::Commande> Fenetre::commandes()
         {depl, tr("Défiler en haut"), {K::Key_K}, defiler(0, -50), unOnglet},
         {depl, tr("Défiler à droite"), {K::Key_L}, defiler(50, 0), unOnglet},
 
-        {cof, tr("Filtrer les fichiers"), {CTRL | MAJ | K::Key_F}, [this] {
-             if (!m_coffre.id.isEmpty()) {
-                 montrerArborescence(true);
-                 m_gauche->show(); // même en plein écran
-                 m_arborescence->saisirFiltre();
-             }
-         }, unCoffre},
+        {cof, tr("Filtrer les fichiers"), {CTRL | MAJ | K::Key_F}, [this] { chercherDansLeCoffre(Arborescence::Noms); }, unCoffre},
+        {cof, tr("Chercher dans les textes"), {CTRL | ALT | K::Key_F}, [this] { chercherDansLeCoffre(Arborescence::DansLesTextes); }, unCoffre},
         {cof, tr("Actualiser"), {K::Key_F5}, [this] { m_arborescence->actualiser(); }, unCoffre},
         {cof, {}},
         {cof, tr("Nouveau coffre…"), {}, [this] { nouveauCoffre(); }},
@@ -331,6 +354,11 @@ QVector<Fenetre::Commande> Fenetre::commandes()
         {ong, tr("Onglet précédent"), {CTRL | MAJ | K::Key_Tab}, voisin(-1), plusieurs, {}, {CTRL | MAJ | K::Key_Backtab}},
         {ong, tr("Fichier consulté précédemment"), {ALT | MAJ | K::Key_Left}, [this] { pdfPrecedent(); }, [this] { return !m_avant.isEmpty(); }},
         {ong, tr("Fichier consulté ensuite"), {ALT | MAJ | K::Key_Right}, [this] { pdfSuivant(); }, [this] { return !m_apres.isEmpty(); }},
+
+        {aide, tr("Prise en main"), {K::Key_F1}, [this] { prendreEnMain(); }},
+        {aide, tr("Signaler un problème"), {}, [this] { ouvrirAdresse(Aide::PROBLEMES); }},
+        {aide, {}},
+        {aide, tr("À propos de pdfCoffre"), {}, [this] { Aide::aPropos(this, [this](const QString &a) { ouvrirAdresse(a); })->open(); }},
     };
 }
 
@@ -377,16 +405,12 @@ void Fenetre::construireMenus()
 }
 
 // Clic droit dans un PDF ou un markdown : les commandes les plus utiles pour lui.
-void Fenetre::menuFichier(Onglet *o, const QPoint &ecran, const std::function<void()> &suivreLien, const std::function<void()> &copierLien)
+void Fenetre::menuFichier(Onglet *o, const QPoint &ecran, const ActionsLien &lien)
 {
     auto *m = new QMenu(this);
     m->setAttribute(Qt::WA_DeleteOnClose);
-    if (suivreLien) {
-        m->addAction(tr("Ouvrir le lien"), o, suivreLien);
-        auto *copier = m->addAction(tr("Copier le lien"));
-        copier->setEnabled(bool(copierLien));
-        if (copierLien)
-            connect(copier, &QAction::triggered, o, copierLien);
+    if (lien.suivre) {
+        lien.remplir(m, o);
         m->addSeparator();
     }
     QVector<Commande> l = commandes();
@@ -509,6 +533,16 @@ OngletPdf *Fenetre::ouvrir(const QString &chemin, const std::optional<PdfDest> &
     return o;
 }
 
+// Le même PDF dans un autre onglet, à droite de celui-ci.
+void Fenetre::ouvrirVoisin(OngletPdf *o, const PdfDest &dest)
+{
+    Onglets *cote = coteDe(o);
+    auto *n = nouveauPdf(o->chemin(), dest, cote);
+    cote->tabBar()->moveTab(cote->indexOf(n), cote->indexOf(o) + 1);
+    montrer(n);
+    majPage();
+}
+
 // L'onglet qui montre ce fichier, même par un autre chemin ; nullptr : aucun.
 // S'il y en a plusieurs : celui qui est affiché de ce côté, ou le dernier lu.
 Onglet *Fenetre::trouver(const QString &chemin, const Onglets *cote) const
@@ -556,6 +590,7 @@ OngletPdf *Fenetre::nouveauPdf(const QString &chemin, const std::optional<PdfDes
 {
     auto *o = new OngletPdf(QDir::cleanPath(QFileInfo(chemin).absoluteFilePath()), dest, this);
     connect(o, &OngletPdf::lienActive, this, [this, o](const PdfLien &l) { suivreLien(o, l); });
+    connect(o, &OngletPdf::lienDansOnglet, this, [this, o](const PdfDest &d) { ouvrirVoisin(o, d); });
     if (m_enDeux && !m_restaure)
         o->definirSommaireVoulu(false); // la place manque : F9 le montre
     if (const auto *deja = m_restaure ? nullptr : qobject_cast<OngletPdf *>(trouver(chemin))) {
@@ -630,13 +665,17 @@ void Fenetre::ajouterOnglet(Onglet *o, Onglets *cote)
         if (o->copie())
             m_etiquettes.start();
     });
-    connect(o, &Onglet::menuDemande, this, [this, o](const QPoint &ecran, const auto &suivreLien, const auto &copierLien) {
-        menuFichier(o, ecran, suivreLien, copierLien);
+    connect(o, &Onglet::menuDemande, this, [this, o](const QPoint &ecran, const ActionsLien &lien) {
+        menuFichier(o, ecran, lien);
     });
     poser(o, cote);
     const auto place = std::find_if(m_division.begin(), m_division.end(), [&](const Place &p) { return !p.onglet && vraiChemin(p.chemin) == vraiChemin(o->chemin()); });
     if (place != m_division.end())
         place->onglet = o;
+    // Rouvert autrement, il n'est plus à rouvrir.
+    const auto ferme = std::find_if(m_fermes.rbegin(), m_fermes.rend(), [&](const Ferme &f) { return vraiChemin(f.chemin) == vraiChemin(o->chemin()); });
+    if (ferme != m_fermes.rend())
+        m_fermes.erase(std::next(ferme).base());
     if (!m_restaure) // sinon une seule fois, à la fin
         majCopies();
     majCotes();
@@ -667,6 +706,9 @@ void Fenetre::fermer(Onglet *o)
     if (!o)
         return;
     Onglets *cote = coteDe(o);
+    m_fermes.append({o->chemin(), o->etatCopie(), cote == m_cotes[1], cote->indexOf(o)});
+    if (m_fermes.size() > MAX_FERMES)
+        m_fermes.removeFirst();
     if (cote->count() == 1)
         retenirDivision();
     for (Place &p : m_division)
@@ -690,6 +732,113 @@ void Fenetre::fermer(Onglet *o)
     majPage();
 }
 
+void Fenetre::rouvrirOnglet()
+{
+    QStringList absents;
+    while (!m_fermes.isEmpty()) {
+        const Ferme f = m_fermes.takeLast();
+        if (!QFileInfo(f.chemin).isFile()) {
+            absents << f.chemin;
+            continue;
+        }
+        Onglets *cote = m_enDeux ? m_cotes[f.droite] : m_onglets;
+        Onglet *o = nouvelOnglet(f.chemin, cote);
+        o->restaurerCopie(f.etat);
+        cote->tabBar()->moveTab(cote->indexOf(o), std::min(f.rang, cote->count() - 1));
+        montrer(o);
+        majPage();
+        break;
+    }
+    annoncerAbsents(absents);
+}
+
+// --- Copie, impression, historique ---
+
+void Fenetre::enregistrerCopie()
+{
+    if (!affiche())
+        return;
+    const QString source = affiche()->chemin(), extension = u'.' + QFileInfo(source).suffix();
+    QString cible = demanderCopie(QFileInfo(source).fileName());
+    if (cible.isEmpty())
+        return;
+    if (QFileInfo(cible).suffix().isEmpty()) {
+        cible += extension;
+        if (QFileInfo::exists(cible) && !confirmer(tr("Ce fichier existe déjà :\n%1").arg(cible), tr("Le remplacer")))
+            return;
+    }
+    if (Sortie::memeFichier(source, cible))
+        return prevenir(tr("C'est le fichier d'origine, qui n'est jamais modifié. Choisir un autre nom ou un autre dossier."));
+    enFond(this, [source, cible] { return Sortie::copier(source, cible); }, [this](const QString &echec) {
+        if (!echec.isEmpty())
+            prevenir(echec);
+    });
+}
+
+void Fenetre::imprimer()
+{
+    Onglet *o = affiche();
+    if (!o || !o->estCharge())
+        return;
+    const auto *pdf = qobject_cast<OngletPdf *>(o);
+    const int pages = pdf ? pdf->vue()->infos().nbPages() : 0;
+    QPrinter p(QPrinter::HighResolution);
+    p.setDocName(QFileInfo(o->chemin()).completeBaseName());
+    p.setCreator(QStringLiteral("pdfCoffre"));
+    if (pages > 0) // comme sa première page
+        p.setPageSize(QPageSize(pdf->vue()->infos().tailles.first(), QPageSize::Point, {}, QPageSize::FuzzyOrientationMatch));
+    if (!choisirImpression(p, pages))
+        return;
+    if (Sortie::memeFichier(o->chemin(), p.outputFileName()))
+        return prevenir(tr("C'est le fichier d'origine, qui n'est jamais modifié. Choisir un autre nom ou un autre dossier."));
+    Sortie::retirerPages(p);
+    const QString aucune = tr("Aucune des pages demandées n'existe dans ce fichier.");
+    if (auto *md = qobject_cast<OngletMarkdown *>(o)) {
+        if (p.printRange() == QPrinter::PageRange && p.pageRanges().isEmpty() && p.fromPage() > 0) {
+            QPageRanges choix;
+            choix.addRange(p.fromPage(), std::max(p.fromPage(), p.toPage()));
+            p.setPageRanges(choix);
+        }
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const int n = md->vue()->imprimer(p);
+        QApplication::restoreOverrideCursor();
+        if (n <= 0)
+            prevenir(n < 0 ? tr("L'impression a échoué.") : aucune);
+        return;
+    }
+    const auto choisies = Sortie::pagesChoisies(p, pages, pdf->vue()->pageCourante());
+    if (!choisies)
+        return prevenir(aucune);
+    enFond(this, [i = Sortie::preparer(p, o->chemin(), pdf->motDePasse(), *choisies, pages)] { return Sortie::imprimer(i); }, [this](const QString &echec) {
+        if (!echec.isEmpty())
+            prevenir(echec);
+    });
+}
+
+void Fenetre::effacerHistorique()
+{
+    const auto positions = demanderEffacement();
+    if (!positions)
+        return;
+    Lecture::effacer(*positions);
+    Vignettes::effacer();
+    for (Fenetre *f : ouvertes())
+        f->m_fermes.clear();
+    Seance::instance().oublier();
+    Fiches::instance().relirePositions();
+    for (Fenetre *f : ouvertes())
+        f->m_accueil->rafraichir();
+}
+
+void Fenetre::prendreEnMain()
+{
+    if (!m_aide)
+        m_aide = Aide::priseEnMain(this, [this](const QString &a) { ouvrirAdresse(a); });
+    m_aide->show();
+    m_aide->raise();
+    m_aide->activateWindow();
+}
+
 void Fenetre::choisirFichiers()
 {
     const auto *o = affiche();
@@ -704,7 +853,7 @@ QStringList Fenetre::demanderFichiers(const QString &dossier)
                                          tr("PDF et markdown (%1 %2);;PDF (%1);;Markdown (%2)").arg(pdf, md));
 }
 
-// --- Fenêtre en deux ---
+// --- Fenêtre scindée ---
 
 Onglets *Fenetre::nouveauCote(const QString &nom)
 {
@@ -958,14 +1107,20 @@ void Fenetre::retrouverDivision()
     setUpdatesEnabled(true);
 }
 
-// Des colonnes de même largeur : un PDF en double vue en a deux.
+// Des colonnes de même largeur : un document scindé en a deux.
 void Fenetre::partager()
+{
+    const int g = milieu();
+    m_coupe->setSizes({g, std::max(m_coupe->width() - m_coupe->handleWidth() - g, 0)});
+}
+
+int Fenetre::milieu() const
 {
     const auto *g = montre(0), *d = montre(1);
     const int sg = g ? g->placeSommaire() : 0, sd = d ? d->placeSommaire() : 0;
     const int cg = g ? g->colonnes() : 1, cd = d ? d->colonnes() : 1;
-    const int total = std::max(m_coupe->width() - m_coupe->handleWidth(), sg + sd + 100), reste = total - sg - sd;
-    m_coupe->setSizes({sg + reste * cg / (cg + cd), sd + reste * cd / (cg + cd)});
+    const int total = std::max(m_coupe->width() - m_coupe->handleWidth(), sg + sd + 100);
+    return total - sd - (total - sg - sd) * cd / (cg + cd);
 }
 
 void Fenetre::majCotes()
@@ -977,16 +1132,16 @@ void Fenetre::majCotes()
     for (Onglets *c : m_cotes) {
         const bool actif = c == m_onglets;
         const auto *o = static_cast<Onglet *>(c->currentWidget());
-        c->montrerActif(actif, m_enDeux && isFullScreen() && o && !enDouble(o)); // une double vue a déjà son trait
+        c->montrerActif(actif, m_enDeux && isFullScreen() && o && !enDouble(o)); // un document scindé a déjà son trait
     }
     m_bACote->setEnabled(nbOnglets() > 0);
     m_bACote->setChecked(m_enDeux);
 }
 
-void Fenetre::ouvrirACote(const QString &chemin, const Onglet *modele)
+Onglet *Fenetre::ouvrirACote(const QString &chemin, const Onglet *modele)
 {
     if (!affiche())
-        return;
+        return nullptr;
     const bool nouveau = !m_enDeux;
     const int avant = nbOnglets();
     if (nouveau)
@@ -997,6 +1152,7 @@ void Fenetre::ouvrirACote(const QString &chemin, const Onglet *modele)
     o->prendreClavier();
     if (nouveau)
         partager();
+    return o;
 }
 
 // --- Passage d'un fichier à l'autre ---
@@ -1155,6 +1311,9 @@ void Fenetre::relocaliserDossier(const QString &ancien)
         for (Place &p : f->m_division)
             if (const QString la = nouveau + p.chemin.mid(ancien.size()); p.chemin.startsWith(ancien + QLatin1Char('/')) && QFileInfo(la).isFile())
                 p.chemin = la;
+        for (Ferme &p : f->m_fermes)
+            if (const QString la = nouveau + p.chemin.mid(ancien.size()); p.chemin.startsWith(ancien + QLatin1Char('/')) && QFileInfo(la).isFile())
+                p.chemin = la;
     }
     for (Fenetre *f : ouvertes())
         f->majCopies();
@@ -1256,6 +1415,15 @@ void Fenetre::disposer()
 }
 
 // Clic dans l'arborescence : PDF et markdown ici, le reste dans l'application habituelle.
+void Fenetre::chercherDansLeCoffre(Arborescence::Recherche ou)
+{
+    if (m_coffre.id.isEmpty())
+        return;
+    montrerArborescence(true);
+    m_gauche->show(); // même en plein écran
+    m_arborescence->saisirFiltre(ou);
+}
+
 void Fenetre::choisirFichier(const QString &chemin)
 {
     const auto genre = Entree::genreDe(QFileInfo(chemin).suffix());
@@ -1706,6 +1874,42 @@ bool Fenetre::confirmer(const QString &texte, const QString &action)
     b.setDefaultButton(b.addButton(tr("Annuler"), QMessageBox::RejectRole));
     b.exec();
     return b.clickedButton() == oui;
+}
+
+QString Fenetre::demanderCopie(const QString &nom)
+{
+    static QString dossier = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation); // puis le dernier choisi
+    const QString c = QFileDialog::getSaveFileName(this, tr("Enregistrer une copie"), dossier + u'/' + nom);
+    if (!c.isEmpty())
+        dossier = QFileInfo(c).path();
+    return c;
+}
+
+bool Fenetre::choisirImpression(QPrinter &p, int pages)
+{
+    QPrintDialog d(&p, this);
+    d.setOption(QAbstractPrintDialog::PrintPageRange);
+    d.setOption(QAbstractPrintDialog::PrintCurrentPage, pages > 0);
+    if (pages > 0) {
+        d.setMinMax(1, pages);
+        d.setFromTo(1, pages);
+    }
+    // Pour une impression dans un fichier, Qt ne propose qu'un dossier.
+    if (auto *sortie = d.findChild<QLineEdit *>(QStringLiteral("filename")); sortie && (sortie->text().isEmpty() || sortie->text().endsWith(u'/')))
+        sortie->setText(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u'/' + p.docName() + QStringLiteral(".pdf"));
+    return d.exec() == QDialog::Accepted;
+}
+
+std::optional<bool> Fenetre::demanderEffacement()
+{
+    QMessageBox b(QMessageBox::Warning, QStringLiteral("pdfCoffre"), tr("Effacer l'historique ?"), QMessageBox::NoButton, this);
+    b.setInformativeText(tr("La liste des PDF récents, les onglets fermés et la séance à reprendre seront oubliés. Les fichiers et les coffres ne sont pas touchés."));
+    auto *positions = new QCheckBox(tr("Oublier aussi la dernière page lue de chaque fichier"), &b);
+    b.setCheckBox(positions);
+    const auto *oui = b.addButton(tr("Effacer"), QMessageBox::AcceptRole);
+    b.setDefaultButton(b.addButton(tr("Annuler"), QMessageBox::RejectRole));
+    b.exec();
+    return b.clickedButton() == oui ? std::optional(positions->isChecked()) : std::nullopt;
 }
 
 // --- Fenêtre ---

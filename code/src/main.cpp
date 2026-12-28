@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QLibraryInfo>
+#include <QTranslator>
 #include <QUrl>
 
 int main(int argc, char **argv)
@@ -12,6 +14,10 @@ int main(int argc, char **argv)
     QApplication::setApplicationName(QStringLiteral("pdfCoffre"));
     QApplication::setApplicationVersion(QStringLiteral(VERSION_APP));
     QGuiApplication::setDesktopFileName(QStringLiteral("pdfcoffre"));
+
+    QTranslator deQt; // ses propres boîtes : imprimer, saisir un texte
+    if (deQt.load(QStringLiteral("qtbase_fr"), QLibraryInfo::path(QLibraryInfo::TranslationsPath)))
+        QApplication::installTranslator(&deQt);
 
     QCommandLineParser args;
     args.setApplicationDescription(QStringLiteral("Lecteur de PDF organisé en coffres."));

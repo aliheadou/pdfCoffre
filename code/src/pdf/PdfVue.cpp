@@ -1,4 +1,5 @@
 #include "PdfVue.h"
+#include "Apercu.h"
 #include "PdfTravail.h"
 #include <QApplication>
 #include <QClipboard>
@@ -8,6 +9,7 @@
 #include <QToolTip>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr int MARGE = 12; // sur les côtés
@@ -20,7 +22,7 @@ constexpr qint64 PIXELS_PAGE_ENTIERE = 12'000'000; // au-delà, seule la zone vi
 constexpr qsizetype MEMOIRE_MAX = 256 * 1024 * 1024;
 }
 
-PdfVue::PdfVue(PdfTravail *travail, QWidget *parent) : QAbstractScrollArea(parent), m_travail(travail)
+PdfVue::PdfVue(PdfTravail *travail, QWidget *parent) : QAbstractScrollArea(parent), m_travail(travail), m_apercu(new Apercu(travail, this))
 {
     setFrameShape(QFrame::NoFrame);
     viewport()->setMouseTracking(true);
@@ -40,8 +42,8 @@ PdfVue::PdfVue(PdfTravail *travail, QWidget *parent) : QAbstractScrollArea(paren
     connect(travail, &PdfTravail::motsPrets, this, [this](int page, const QVector<PdfMot> &m) {
         m_mots[page] = m;
         viewport()->update();
-        if (m_copieEnAttente)
-            copier();
+        if (m_copie && page == m_copie->page)
+            poursuivreCopie();
     });
     connect(travail, &PdfTravail::trouve, this, [this](int numero, int page, const QVector<QRectF> &zones) {
         if (numero != m_numero)
@@ -57,6 +59,8 @@ PdfVue::PdfVue(PdfTravail *travail, QWidget *parent) : QAbstractScrollArea(paren
         } else if (m_resPage < 0 && page == m_ancienPage) {
             m_resPage = page;
             m_resIndice = std::min(m_ancienIndice, int(zones.size()) - 1);
+            if (std::exchange(m_aMontrer, false))
+                montrerResultat();
         }
         viewport()->update();
         emit rechercheChangee(m_finie);
@@ -65,6 +69,7 @@ PdfVue::PdfVue(PdfTravail *travail, QWidget *parent) : QAbstractScrollArea(paren
         if (numero != m_numero)
             return;
         m_finie = true;
+        m_aMontrer = false;
         if (m_resPage < 0 && !m_resultats.isEmpty()) { // l'ancien résultat n'existe plus
             auto i = m_resultats.lowerBound(m_ancienPage);
             m_resPage = i == m_resultats.end() ? m_resultats.firstKey() : i.key();
@@ -98,6 +103,7 @@ void PdfVue::definirDocument(const PdfInfos &infos)
     m_mots.clear();
     m_motsDemandes.clear();
     m_debut = m_bout = {};
+    arreterCopie();
     m_derniere = m_visee = -1;
     m_rangee = 0;
     disposer();
@@ -124,7 +130,8 @@ void PdfVue::remplacerDocument(const PdfInfos &infos)
     m_mots.clear();
     m_motsDemandes.clear();
     m_debut = m_bout = {};
-    m_bouton = m_glisse = m_copieEnAttente = false;
+    m_bouton = m_glisse = false;
+    arreterCopie();
     m_defilement.stop();
     m_derniere = m_visee = -1;
     disposer();
@@ -137,10 +144,10 @@ void PdfVue::remplacerDocument(const PdfInfos &infos)
         m_faute = position();
     }
 
-    if (!m_cherche.isEmpty()) { // sans se déplacer
+    if (!m_termes.isEmpty()) { // sans se déplacer
         const bool attend = m_attendPremier && !m_finie;
         const int page = m_resPage, indice = m_resIndice;
-        chercher(m_cherche);
+        lancerRecherche(position().page);
         m_attendPremier = attend;
         m_ancienPage = std::max(page, 0);
         m_ancienIndice = std::max(indice, 0);
@@ -492,7 +499,11 @@ void PdfVue::surveiller()
     viewport()->update();
 }
 
-void PdfVue::scrollContentsBy(int, int) { surveiller(); }
+void PdfVue::scrollContentsBy(int, int)
+{
+    m_apercu->cacher(); // le lien n'est plus sous la souris
+    surveiller();
+}
 
 void PdfVue::resizeEvent(QResizeEvent *)
 {
@@ -586,11 +597,12 @@ void PdfVue::nettoyer(int premiere, int derniere)
             break;
         total -= m_rendus.take(loin).image.sizeInBytes();
     }
-    // Le texte des pages lointaines est aussi oublié, sauf s'il est sélectionné.
+    // Le texte des pages lointaines est aussi oublié, sauf s'il est sélectionné à la souris.
     if (m_mots.size() > 200) {
+        const bool toute = m_bout.mot == FIN;
         const auto [a, b] = std::minmax(m_debut.page, m_bout.page);
         for (const int p : m_mots.keys()) {
-            if (distance(p) > 20 && !(p >= a && p <= b)) {
+            if (distance(p) > 20 && (toute || p < a || p > b)) {
                 m_mots.remove(p);
                 m_motsDemandes.remove(p);
             }
@@ -744,58 +756,97 @@ QVector<QRectF> PdfVue::zonesSelection(int page) const
     return z;
 }
 
+QString PdfVue::texteSelectionne(int page) const
+{
+    QString s;
+    const auto [a, b] = std::minmax(m_debut, m_bout);
+    const auto mots = m_mots.value(page);
+    const int i0 = page == a.page ? a.mot : 0;
+    const int i1 = std::min(page == b.page ? b.mot : FIN, int(mots.size()) - 1);
+    for (int i = i0; i <= i1; ++i) {
+        const PdfMot &m = mots[i];
+        const int l0 = page == a.page && i == a.mot ? a.lettre : 0;
+        const int l1 = page == b.page && i == b.mot ? b.lettre : int(m.texte.size());
+        s += m.texte.mid(l0, l1 - l0);
+        if (i == i1)
+            break;
+        const QRectF &x = m.boite, &y = mots[i + 1].boite;
+        if (std::abs(x.center().y() - y.center().y()) > std::min(x.height(), y.height()) / 2)
+            s += QLatin1Char('\n');
+        else if (m.espaceApres)
+            s += QLatin1Char(' ');
+    }
+    if (page < b.page)
+        s += QLatin1Char('\n');
+    return s;
+}
+
 QString PdfVue::texteSelectionne() const
 {
     QString s;
-    if (m_debut.page < 0 || m_debut == m_bout)
-        return s;
-    const auto [a, b] = std::minmax(m_debut, m_bout);
-    for (int p = a.page; p <= b.page; ++p) {
-        const auto mots = m_mots.value(p);
-        const int i0 = p == a.page ? a.mot : 0;
-        const int i1 = p == b.page ? b.mot : int(mots.size()) - 1;
-        for (int i = i0; i <= i1 && i < mots.size(); ++i) {
-            const PdfMot &m = mots[i];
-            const int l0 = p == a.page && i == a.mot ? a.lettre : 0;
-            const int l1 = p == b.page && i == b.mot ? b.lettre : int(m.texte.size());
-            s += m.texte.mid(l0, l1 - l0);
-            if (i == i1)
-                break;
-            const QRectF &x = m.boite, &y = mots[i + 1].boite;
-            if (std::abs(x.center().y() - y.center().y()) > std::min(x.height(), y.height()) / 2)
-                s += QLatin1Char('\n');
-            else if (m.espaceApres)
-                s += QLatin1Char(' ');
-        }
-        if (p < b.page)
-            s += QLatin1Char('\n');
-    }
+    if (aSelection())
+        for (int p = std::min(m_debut.page, m_bout.page); p <= std::max(m_debut.page, m_bout.page); ++p)
+            s += texteSelectionne(p);
     return s;
+}
+
+void PdfVue::toutSelectionner()
+{
+    if (m_infos.tailles.isEmpty())
+        return;
+    arreterCopie();
+    m_debut = {0, 0, 0};
+    m_bout = {m_infos.nbPages() - 1, FIN, FIN};
+    viewport()->update();
 }
 
 void PdfVue::copier()
 {
     if (!aSelection())
         return;
-    m_copieEnAttente = false;
-    for (int p = std::min(m_debut.page, m_bout.page); p <= std::max(m_debut.page, m_bout.page); ++p) {
-        if (!m_mots.contains(p)) { // sera terminée à l'arrivée du texte
-            demanderMots(p);
-            m_copieEnAttente = true;
+    m_copie = Copie{std::min(m_debut.page, m_bout.page)};
+    poursuivreCopie();
+}
+
+// Le texte est demandé une page à la fois : entre deux, les pages affichées
+// continuent d'être dessinées, et un long document ne remplit pas la mémoire.
+void PdfVue::poursuivreCopie()
+{
+    const int debut = std::min(m_debut.page, m_bout.page), fin = std::max(m_debut.page, m_bout.page);
+    for (; m_copie->page <= fin; ++m_copie->page) {
+        const int p = m_copie->page;
+        if (!m_mots.contains(p)) { // suite à l'arrivée du texte
+            m_copie->demandee = true;
+            if (fin - debut >= 20)
+                emit copieAvance(p - debut, fin - debut + 1);
+            return demanderMots(p);
+        }
+        m_copie->texte += texteSelectionne(p);
+        if (std::exchange(m_copie->demandee, false) && !rectPage(p).intersects(viewport()->rect())) {
+            m_mots.remove(p);
+            m_motsDemandes.remove(p);
         }
     }
-    if (!m_copieEnAttente)
-        QApplication::clipboard()->setText(texteSelectionne());
+    QApplication::clipboard()->setText(m_copie->texte);
+    arreterCopie();
+}
+
+void PdfVue::arreterCopie()
+{
+    if (std::exchange(m_copie, {}))
+        emit copieAvance(0, 0);
 }
 
 void PdfVue::mousePressEvent(QMouseEvent *e)
 {
+    if (e->button() == Qt::MiddleButton)
+        m_molette = e->position().toPoint();
     if (e->button() != Qt::LeftButton)
         return QAbstractScrollArea::mousePressEvent(e);
     m_appui = e->position().toPoint();
     m_bouton = true;
     m_glisse = false;
-    m_copieEnAttente = false;
+    arreterCopie();
     m_debut = m_bout = {};
     viewport()->update();
 }
@@ -823,18 +874,50 @@ void PdfVue::mouseMoveEvent(QMouseEvent *e)
             surTexte = std::any_of(mots->begin(), mots->end(), [&](const PdfMot &m) { return m.boite.contains(q); });
     }
     viewport()->setCursor(l ? Qt::PointingHandCursor : surTexte ? Qt::IBeamCursor : Qt::ArrowCursor);
-    if (l && l->genre != PdfLien::Action) {
-        QString t = l->cible;
-        if (l->genre == PdfLien::Interne && l->dest.page >= 0)
-            t = tr("Page %1").arg(m_infos.etiquettes.value(l->dest.page));
-        QToolTip::showText(e->globalPosition().toPoint(), t.toHtmlEscaped(), viewport());
-    } else {
+    survolerLien(l, p);
+}
+
+// Dit où mène un lien : un aperçu de l'endroit visé dans ce document, ou l'adresse.
+void PdfVue::survolerLien(const PdfLien *l, QPoint p)
+{
+    if (l && l->genre == PdfLien::Interne && l->dest.page >= 0) {
         QToolTip::hideText();
+        const int page = pageSous(p);
+        const QSizeF t = m_infos.tailles[page];
+        const QRect r = versEcran(page, {l->zone.x() * t.width(), l->zone.y() * t.height(), l->zone.width() * t.width(), l->zone.height() * t.height()}).toAlignedRect();
+        m_apercu->montrer(l->dest, tr("Page %1").arg(m_infos.etiquettes.value(l->dest.page)), {viewport()->mapToGlobal(r.topLeft()), r.size()}, m_rotation, m_inverse);
+        return;
     }
+    m_apercu->cacher();
+    if (l && l->genre != PdfLien::Action)
+        QToolTip::showText(viewport()->mapToGlobal(p), l->cible.toHtmlEscaped(), viewport());
+    else
+        QToolTip::hideText();
+}
+
+bool PdfVue::viewportEvent(QEvent *e)
+{
+    switch (e->type()) {
+    case QEvent::Leave:
+    case QEvent::Hide:
+    case QEvent::Wheel:
+    case QEvent::MouseButtonPress:
+    case QEvent::ContextMenu: m_apercu->cacher(); break;
+    default: break;
+    }
+    return QAbstractScrollArea::viewportEvent(e);
 }
 
 void PdfVue::mouseReleaseEvent(QMouseEvent *e)
 {
+    if (e->button() == Qt::MiddleButton) {
+        const PdfLien *l = lienSous(e->position().toPoint());
+        if (l && l == lienSous(m_molette)) {
+            const PdfLien copie = *l;
+            emit lienEnFace(copie);
+        }
+        return;
+    }
     if (e->button() != Qt::LeftButton)
         return QAbstractScrollArea::mouseReleaseEvent(e);
     const bool clic = m_bouton && !m_glisse;
@@ -902,20 +985,38 @@ void PdfVue::keyPressEvent(QKeyEvent *e)
 
 void PdfVue::chercher(const QString &texte)
 {
+    m_termes = texte.isEmpty() ? QStringList() : QStringList{texte};
+    m_passage = false;
+    lancerRecherche(position().page);
+}
+
+void PdfVue::chercherPassage(const QStringList &termes, int page)
+{
+    m_termes = termes;
+    m_passage = true;
+    lancerRecherche(page);
+    m_attendPremier = false; // absent de cette page : y rester
+    m_aMontrer = true;
+    m_ancienPage = page;
+}
+
+void PdfVue::lancerRecherche(int depart)
+{
+    const bool aucune = m_termes.isEmpty();
     ++m_numero;
-    m_cherche = texte;
+    m_aMontrer = false;
     m_ancienPage = -1;
+    m_ancienIndice = 0;
     m_resultats.clear();
     m_nbResultats = 0;
     m_resPage = m_resIndice = -1;
-    m_attendPremier = !texte.isEmpty();
-    m_departRecherche = position().page;
-    if (texte.isEmpty())
+    m_attendPremier = !aucune;
+    if (aucune)
         m_travail->arreterRecherche();
     else
-        m_travail->chercher(m_numero, texte, m_departRecherche);
+        m_travail->chercher(m_numero, m_termes, depart, m_passage);
     viewport()->update();
-    m_finie = texte.isEmpty();
+    m_finie = aucune;
     emit rechercheChangee(m_finie);
 }
 

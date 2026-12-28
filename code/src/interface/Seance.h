@@ -21,6 +21,7 @@ public:
     void noter(); // un changement : enregistre sous peu
     void noterFermeture(const EtatFenetre &e);
     void enregistrer();
+    void oublier(); // la précédente et les fenêtres fermées ; celles qui sont ouvertes restent notées
 
 private:
     explicit Seance(QObject *parent);

@@ -4,6 +4,7 @@
 #include "reglages/Lecture.h"
 #include <QTimer>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -27,7 +28,7 @@ public:
 
     void definirCoffre(const QStringList &dossiers) { m_coffre = dossiers; } // où chercher les fichiers visés
     MdVue *vue() const { return m_vue; }
-    bool estCharge() const { return m_charge; }
+    bool estCharge() const override { return m_charge; }
     void allerAncre(const QString &ancre); // « Titre » ou « ^id » ; attend le chargement si besoin
 
     void definirChemin(const QString &chemin) override;
@@ -48,12 +49,15 @@ public:
     bool aPrecedent() const override { return !m_avant.isEmpty(); }
     bool aSuivant() const override { return !m_apres.isEmpty(); }
     void ouvrirRecherche() override;
+    void montrerPassage(const QString &recherche, const QStringList &termes, int page) override;
     bool fermerRecherche() override;
     void resultat(bool avant) override;
     void basculerSommaire() override;
     bool aSommaire() const override;
     bool sommaireMontre() const override;
     bool aSelection() const override { return m_vue->textCursor().hasSelection(); }
+    void toutSelectionner() override { m_vue->selectAll(); }
+    void montrerProprietes() override;
     void zoomer(bool plus) override { m_vue->zoomer(plus); }
     void tailleReelle() override { m_vue->definirZoom(1); }
     void defiler(int dx, int dy) override { m_vue->defiler(dx, dy); }
@@ -102,6 +106,7 @@ private:
     Etat m_etat = Lu; // du fichier, par rapport à la version affichée
     bool m_demande = false, m_charge = false, m_avertir = false;
     std::optional<QString> m_ancre; // à rejoindre après le chargement
+    std::function<void()> m_passage; // de même
     std::optional<PositionMd> m_reprise; // au chargement, au lieu de la dernière position retenue
     QString m_endroit;
     QVector<MdVue::Position> m_avant, m_apres;

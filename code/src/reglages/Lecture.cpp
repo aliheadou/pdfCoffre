@@ -9,6 +9,7 @@ namespace {
 constexpr int MAX_ENTREES = 3000;
 
 const QString FICHIER = QStringLiteral("lecture.json");
+const QString FICHIER_HISTORIQUE = QStringLiteral("historique.json"); // quand il a été effacé
 const QString FICHIER_MD = QStringLiteral("markdown.json"); // à part : « PDF récents » vient du premier
 
 QString cle(const QString &pdf)
@@ -117,8 +118,10 @@ QVector<std::pair<QString, QDateTime>> Lecture::recents()
 {
     QVector<std::pair<QString, QDateTime>> r;
     const QJsonObject tout = Reglages::lire(FICHIER);
+    const QDateTime depuis = QDateTime::fromString(Reglages::lire(FICHIER_HISTORIQUE)[u"efface"].toString(), Qt::ISODateWithMs);
     for (auto i = tout.begin(); i != tout.end(); ++i)
-        r.append({i.key(), vu(i.value())});
+        if (const QDateTime quand = vu(i.value()); !depuis.isValid() || quand > depuis)
+            r.append({i.key(), quand});
     std::stable_sort(r.begin(), r.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
     return r;
 }
@@ -132,6 +135,14 @@ QHash<QString, std::pair<int, int>> Lecture::avancements()
         r.insert(i.key(), {p.page, p.pages});
     }
     return r;
+}
+
+void Lecture::effacer(bool positions)
+{
+    Reglages::modifier(FICHIER_HISTORIQUE, [](QJsonObject &o) { o[u"efface"] = date({}); });
+    if (positions)
+        for (const QString &fichier : {FICHIER, FICHIER_MD})
+            Reglages::modifier(fichier, [](QJsonObject &tout) { tout = {}; });
 }
 
 void Lecture::deplacer(const QString &ancien, const QString &nouveau)

@@ -1,20 +1,29 @@
 #include "PdfTravail.h"
+#include "Apercu.h"
 #include "Teintes.h"
 #include <QDateTime>
 #include <QFile>
 #include <QFileInfo>
+#include <algorithm>
 #include <poppler-qt6.h>
 #include <sys/stat.h>
 
 namespace {
 
+void situer(PdfDest &r, const Poppler::LinkDestination &d)
+{
+    r.page = d.pageNumber() - 1;
+    if (d.isChangeTop())
+        r.haut = d.top();
+    if (d.isChangeLeft())
+        r.gauche = d.left();
+}
+
 PdfDest convertir(const Poppler::LinkDestination &d, Poppler::Document *doc)
 {
     PdfDest r;
     r.nom = d.destinationName();
-    r.page = d.pageNumber() - 1;
-    if (d.isChangeTop())
-        r.haut = d.top();
+    situer(r, d);
     // LaTeX (hyperref) écrit « autre.pdf#page=3 » comme une destination nommée.
     if (r.page < 0 && !doc && r.nom.startsWith(u"page=")) {
         bool ok = false;
@@ -25,11 +34,8 @@ PdfDest convertir(const Poppler::LinkDestination &d, Poppler::Document *doc)
         }
     }
     if (r.page < 0 && doc && !r.nom.isEmpty()) {
-        if (auto cible = doc->linkDestination(r.nom)) {
-            r.page = cible->pageNumber() - 1;
-            if (cible->isChangeTop())
-                r.haut = cible->top();
-        }
+        if (auto cible = doc->linkDestination(r.nom))
+            situer(r, *cible);
     }
     return r;
 }
@@ -71,21 +77,30 @@ bool aGarderEnMemoire(const QFileInfo &f)
 
 } // namespace
 
-void PdfTravail::reglerMessages()
+void PdfTravail::preparerPoppler()
 {
-    // Poppler signale au terminal, à chaque page, des défauts sans conséquence
-    // (table de linéarisation périmée...). Muet, sauf avec PDFCOFFRE_MESSAGES=1.
-    static const bool regle = [] {
+    static const bool pret = [] {
+        // Poppler signale au terminal, à chaque page, des défauts sans conséquence
+        // (table de linéarisation périmée...). Muet, sauf avec PDFCOFFRE_MESSAGES=1.
         if (!qEnvironmentVariableIsSet("PDFCOFFRE_MESSAGES"))
             Poppler::setDebugErrorFunction([](const QString &, const QVariant &) {}, {});
+        // Poppler crée à la première page des profils de couleurs communs à tous
+        // les documents, sans verrou : deux fils à la fois les libéreraient deux
+        // fois. Une page vide les crée ici, dans un seul fil.
+        const auto doc = Poppler::Document::loadFromData("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n"
+                                                         "3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\ntrailer<</Root 1 0 R>>\n");
+        if (const auto page = doc ? doc->page(0) : nullptr) {
+            (void)page->textList();
+            (void)page->renderToImage();
+        }
         return true;
     }();
-    Q_UNUSED(regle)
+    Q_UNUSED(pret)
 }
 
 PdfTravail::PdfTravail(QObject *parent) : QThread(parent)
 {
-    reglerMessages();
+    preparerPoppler();
     start();
 }
 
@@ -193,26 +208,43 @@ void PdfTravail::demanderMots(int page)
     });
 }
 
+void PdfTravail::demanderProprietes()
+{
+    ajouter([=, this] {
+        PdfProprietes r;
+        if (document()) {
+            const auto texte = [this](const char *cle) { return m_doc->info(QLatin1String(cle)).simplified(); };
+            const auto date = [this](const char *cle) { return m_doc->date(QLatin1String(cle)); };
+            const auto v = m_doc->getPdfVersion();
+            r = {texte("Title"), texte("Author"), texte("Subject"), texte("Keywords"), texte("Creator"), texte("Producer"),
+                 QStringLiteral("%1.%2").arg(v.major).arg(v.minor), date("CreationDate"), date("ModDate"), m_doc->isEncrypted()};
+        }
+        emit proprietesPretes(r);
+    });
+}
+
+void PdfTravail::demanderApercu(const DemandeApercu &d)
+{
+    ajouter([=, this] { emit apercuPret(d.numero, document() ? dessinerApercu(*m_doc, d) : QImage()); });
+}
+
 void PdfTravail::resoudre(const QString &nom)
 {
     ajouter([=, this] {
         PdfDest d;
         d.nom = nom;
         if (document()) {
-            if (auto c = m_doc->linkDestination(nom)) {
-                d.page = c->pageNumber() - 1;
-                if (c->isChangeTop())
-                    d.haut = c->top();
-            }
+            if (auto c = m_doc->linkDestination(nom))
+                situer(d, *c);
         }
         emit nomResolu(nom, d);
     });
 }
 
-void PdfTravail::chercher(int numero, const QString &texte, int premierePage)
+void PdfTravail::chercher(int numero, const QStringList &termes, int premierePage, bool lignes)
 {
     QMutexLocker l(&m_verrou);
-    m_recherche = {numero, texte, premierePage, -1};
+    m_recherche = {numero, termes, premierePage, -1, lignes};
     m_reveil.wakeAll();
 }
 
@@ -399,6 +431,7 @@ void PdfTravail::run()
                 }
                 etape = m_recherche;
                 m_recherche.page = (m_recherche.page + 1) % n;
+                m_recherche.premiere = false;
                 --m_recherche.restantes;
             }
         }
@@ -410,7 +443,18 @@ void PdfTravail::run()
             m_enCours = {};
         } else if (etape.restantes > 0) {
             if (auto p = m_doc->page(etape.page)) {
-                const auto zones = p->search(etape.texte, Poppler::Page::IgnoreCase | Poppler::Page::IgnoreDiacritics);
+                Poppler::Page::SearchFlags options = Poppler::Page::IgnoreCase | Poppler::Page::IgnoreDiacritics;
+                options.setFlag(Poppler::Page::AcrossLines, etape.lignes);
+                QVector<QRectF> zones;
+                for (const QString &t : std::as_const(etape.termes))
+                    zones += p->search(t, options);
+                // Entre des lignes très espacées, Poppler ne retrouve pas une expression : au moins ses mots.
+                if (etape.lignes && etape.premiere && zones.isEmpty())
+                    for (const QString &mot : etape.termes.join(u' ').split(u' '))
+                        if (mot.size() > 2)
+                            zones += p->search(mot, options);
+                if (zones.size() > 1 && etape.lignes) // dans l'ordre de la page
+                    std::stable_sort(zones.begin(), zones.end(), [](const QRectF &a, const QRectF &b) { return a.top() < b.top(); });
                 if (!zones.isEmpty())
                     emit trouve(etape.numero, etape.page, zones);
             }

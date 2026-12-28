@@ -7,6 +7,7 @@
 #include <QTextFormat>
 #include <memory>
 
+class QPrinter;
 class QTextTable;
 
 // Affiche un fichier markdown, sans jamais le modifier. Tout est posé dans un
@@ -50,7 +51,14 @@ public:
     void basculer(int appel);
     QJsonObject appels() const; // ceux que l'utilisateur a pliés ou dépliés
 
+    // Dessine le fichier tel qu'il est plié, dans les couleurs claires. Les pages
+    // sont coupées entre deux lignes, jamais dans une rangée de tableau, une image
+    // ou une équation ; un titre reste avec sa suite. Ne garde que les pages de
+    // pageRanges(), si elles sont précisées. Rend leur nombre ; -1 : échec.
+    int imprimer(QPrinter &imprimante) const;
+
     void chercher(const QString &texte); // vide : arrête la recherche
+    void chercherPassage(const QStringList &termes, int feuille); // montre le premier trouvé à partir de cette feuille
     void resultatSuivant(bool avant);
     int nbResultats() const { return int(m_resultats.size()); }
     int resultatCourant() const { return m_resultat + 1; } // à partir de 1
@@ -129,17 +137,20 @@ private:
     QRectF rectangle(const QTextBlock &b) const;                      // dans le document
     QRectF ligne(const QTextBlock &b, int rang = 0) const;             // -1 : la dernière
     QRectF rectangle(const Zone &z) const;
-    std::pair<int, int> visibles() const; // positions du premier et du dernier bloc à l'écran
+    using Etendue = std::pair<int, int>; // positions du premier et du dernier bloc
+    Etendue visibles() const; // à l'écran
+    QVector<std::pair<double, double>> coupes(double hauteur) const; // haut et bas de chaque page imprimée
     int appelSous(const QPoint &p) const; // titre repliable sous la souris ; -1 : aucun
     int visible(int feuille) const;       // elle-même, ou l'appel replié qui la cache
-    void dessinerFonds(QPainter &g) const;
-    void dessinerMarques(QPainter &g) const;
+    void dessinerFonds(QPainter &g, Etendue visibles) const;
+    void dessinerMarques(QPainter &g, Etendue visibles) const;
 
     std::shared_ptr<const Markdown::Document> m_contenu;
     QHash<QString, QImage> m_images;
     QHash<int, bool> m_appels; // choix de l'utilisateur : vrai si replié
     double m_zoom = ZOOM;
     bool m_lisible = false; // texte dans une colonne, et non sur toute la largeur
+    double m_page = 0;      // hauteur d'une page imprimée ; 0 : à l'écran
     double m_colonne = 0, m_place = 0, m_bord = 0, m_bordDroit = 0; // en pixels : texte, tableaux, marges autour du texte
     double m_unite = 1, m_point = 1; // d'une mesure de la mise en page : en pixels, en points
 

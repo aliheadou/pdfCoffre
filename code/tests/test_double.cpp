@@ -155,9 +155,9 @@ private slots:
         QVERIFY(sommaire->isVisible());
         QVERIFY(!bouton(o, "Fermer cette moitié"));
         for (const int fermee : {0, 1, 0}) {
-            QVERIFY(bouton(o, "Double vue"));
+            QVERIFY(bouton(o, "Document scindé"));
             dedoubler(o);
-            QVERIFY(!bouton(o, "Double vue"));
+            QVERIFY(!bouton(o, "Document scindé"));
             o->moitie(0)->allerA({2, 0});
             o->moitie(1)->allerA({3, 0});
             const auto p = panneaux(o);

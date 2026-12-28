@@ -15,6 +15,8 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QtTest>
+#include <csignal>
+#include <sys/prctl.h>
 
 // Faux bureau : publie le réglage clair ou sombre, comme Ubuntu.
 class Bureau : public QObject
@@ -98,8 +100,11 @@ private:
     static void suivre(int delai)
     {
         // Un bus D-Bus privé, et le faux bureau dans son propre fil.
+        // Il s'arrête avec l'essai, même interrompu, et sa prise disparaît avec le dossier.
+        QTemporaryDir prise;
         QProcess bus;
-        bus.start("dbus-daemon", {"--session", "--nofork", "--print-address"});
+        bus.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGKILL); });
+        bus.start("dbus-daemon", {"--session", "--nofork", "--print-address", "--address=unix:dir=" + prise.path()});
         if (!bus.waitForStarted() || !bus.waitForReadyRead(3000))
             QSKIP("dbus-daemon absent");
         const QByteArray adresse = bus.readLine().trimmed();

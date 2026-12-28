@@ -8,9 +8,12 @@
 #include <QContextMenuEvent>
 #include <QFontDatabase>
 #include <QMimeData>
+#include <QPageRanges>
 #include <QPainter>
 #include <QPointer>
+#include <QPrinter>
 #include <QScrollBar>
+#include <QSet>
 #include <QTextBlock>
 #include <QTextDocumentFragment>
 #include <QTextObjectInterface>
@@ -84,6 +87,7 @@ public:
     double largeur = 100; // de la colonne
     double unite = 1;
     double echelle = 1; // des images : 1 au zoom de départ
+    double hauteurMax = 0; // des images imprimées ; 0 : aucune
     QHash<QString, QImage> images;
     QHash<const QTextTable *, QVector<double>> tables; // largeurs de leurs colonnes, sans les marges
 
@@ -109,7 +113,8 @@ public:
         if (const QImage i = images.value(f.stringProperty(ProprieteImage)); !i.isNull()) {
             QSizeF t = i.deviceIndependentSize();
             const double demandee = f.doubleProperty(QTextFormat::ImageWidth), voulue = std::min(largeur, echelle * (demandee > 0 ? demandee : t.width()));
-            return t * (voulue / t.width());
+            const double taille = voulue / t.width();
+            return t * (hauteurMax > 0 ? std::min(taille, hauteurMax / t.height()) : taille);
         }
         if (const auto e = equation(f, place(d, position)))
             return {d && centree(f) ? place(d, position) : e->largeur(), hauteur(*e, f.toCharFormat())}; // centrée : elle prend toute la ligne
@@ -271,11 +276,16 @@ void MdVue::reconstruire()
     QFont f = font();
     f.setPointSizeF(TEXTE * m_point);
     f.setFamilies({QFontInfo(f).family(), QString::fromLatin1(EMOJIS)});
+    if (m_page > 0) { // les lettres sont placées pour le papier, et non pour les pixels de l'écran
+        f.setHintingPreference(QFont::PreferNoHinting);
+        d->setUseDesignMetrics(true);
+    }
     d->setDefaultFont(f);
     auto *objets = new Objets(d);
     objets->echelle = m_zoom / ZOOM;
     objets->unite = m_unite;
     objets->images = m_images;
+    objets->hauteurMax = m_page > 0 ? m_page - 2 * INTERLIGNE * m_unite : 0;
     d->documentLayout()->registerHandler(Objet, objets);
     m_curseur = QTextCursor(d);
     m_curseur.beginEditBlock();
@@ -856,7 +866,7 @@ QRectF MdVue::ligne(const QTextBlock &b, int rang) const
     return {t.left(), r.top() + l.y() + l.ascent() - m.ascent(), t.width(), m.height()};
 }
 
-std::pair<int, int> MdVue::visibles() const
+MdVue::Etendue MdVue::visibles() const
 {
     const int x = viewport()->width() / 2;
     return {cursorForPosition({x, 0}).block().position(), cursorForPosition({x, viewport()->height()}).block().position()};
@@ -1152,6 +1162,22 @@ void MdVue::chercher(const QString &texte)
     emit rechercheChangee();
 }
 
+void MdVue::chercherPassage(const QStringList &termes, int feuille)
+{
+    for (const QString &t : termes) {
+        m_cherche = t;
+        trouver();
+        if (!m_resultats.isEmpty())
+            break;
+    }
+    const auto r = std::lower_bound(m_resultats.begin(), m_resultats.end(), feuille, [](const Resultat &x, int f) { return x.feuille < f; });
+    m_resultat = int(r - m_resultats.begin()) - 1;
+    if (!m_resultats.isEmpty())
+        return resultatSuivant(true);
+    surligner();
+    emit rechercheChangee();
+}
+
 void MdVue::resultatSuivant(bool avant)
 {
     const int n = nbResultats();
@@ -1208,18 +1234,18 @@ void MdVue::paintEvent(QPaintEvent *e)
     {
         QPainter g(viewport());
         g.translate(-horizontalScrollBar()->value(), -verticalScrollBar()->value());
-        dessinerFonds(g);
+        dessinerFonds(g, visibles());
     }
     QTextBrowser::paintEvent(e);
     QPainter g(viewport());
     g.translate(-horizontalScrollBar()->value(), -verticalScrollBar()->value());
-    dessinerMarques(g);
+    dessinerMarques(g, visibles());
 }
 
-void MdVue::dessinerFonds(QPainter &g) const
+void MdVue::dessinerFonds(QPainter &g, Etendue visibles) const
 {
     const Couleurs &c = Theme::couleurs();
-    const auto [de, a] = visibles();
+    const auto [de, a] = visibles;
     for (const Zone &z : m_zones) {
         if (z.premier > a || z.dernier < de)
             continue;
@@ -1259,10 +1285,10 @@ void MdVue::dessinerFonds(QPainter &g) const
     }
 }
 
-void MdVue::dessinerMarques(QPainter &g) const
+void MdVue::dessinerMarques(QPainter &g, Etendue visibles) const
 {
     const Couleurs &c = Theme::couleurs();
-    const auto [de, a] = visibles();
+    const auto [de, a] = visibles;
     const double u = m_unite, bord = m_bord;
     g.setRenderHint(QPainter::Antialiasing);
     g.setFont(document()->defaultFont());
@@ -1295,10 +1321,143 @@ void MdVue::dessinerMarques(QPainter &g) const
         const QTextBlock b = document()->findBlock(z.premier);
         const QRectF un = ligne(b), fin = ligne(b, -1);
         dessinerIcone(&g, QRectF(bord + (z.gauche + MARGE_APPEL) * u, un.center().y() - 9 * u, 18 * u, 18 * u), QStringLiteral("info"), z.couleur);
-        if (m_contenu->feuilles[z.appel].noeud->pliable)
+        if (m_contenu->feuilles[z.appel].noeud->pliable && (m_page == 0 || estReplie(z.appel)))
             dessinerIcone(&g, QRectF(fin.right() + 8 * u, fin.center().y() - 9 * u, 18 * u, 18 * u),
                           estReplie(z.appel) ? QStringLiteral("plie") : QStringLiteral("deplie"), z.couleur);
     }
+}
+
+// --- Impression ---
+
+QVector<std::pair<double, double>> MdVue::coupes(double hauteur) const
+{
+    // Ce qui ne se coupe pas : une ligne, avec son image ou son équation, ou une
+    // rangée de tableau. suite : à garder avec ce qui la suit.
+    struct Bande { double haut, bas; bool suite; };
+    QVector<Bande> l;
+    QSet<int> titres;
+    for (int i = 0; i < m_places.size(); ++i)
+        if (const auto g = m_contenu->feuilles[i].noeud->genre; m_places[i] >= 0 && (g == Noeud::Titre || g == Noeud::Appel))
+            titres.insert(m_places[i]);
+    const QTextTable *table = nullptr;
+    int rangee = -1;
+    for (QTextBlock b = document()->begin(); b.isValid(); b = b.next()) {
+        const QRectF r = rectangle(b);
+        const QTextTable *t = QTextCursor(b).currentTable();
+        if (t) {
+            const QTextTableCell cellule = t->cellAt(b.position());
+            const auto f = cellule.format().toTableCellFormat();
+            const Bande x{r.top() - f.topPadding() - 1, r.bottom() + f.bottomPadding() + (cellule.row() == t->rows() - 1 ? 2 : 1), cellule.row() == 0 && t->rows() > 1};
+            if (t == table && cellule.row() == rangee)
+                l.last() = {std::min(l.last().haut, x.haut), std::max(l.last().bas, x.bas), x.suite};
+            else
+                l.append(x);
+            rangee = cellule.row();
+        } else if (r.height() > 0) {
+            for (int i = 0; i < b.layout()->lineCount(); ++i) {
+                const QTextLine x = b.layout()->lineAt(i);
+                l.append({r.top() + x.y(), r.top() + x.y() + x.height(), titres.contains(b.position())});
+            }
+        }
+        table = t;
+    }
+    if (l.isEmpty())
+        return {{0, 0}};
+    // Le fond d'un appel ou d'un code reste avec sa première et sa dernière ligne.
+    const QVector<Bande> lignes = l;
+    for (const Zone &z : m_zones) {
+        const QRectF r = rectangle(z);
+        const auto une = std::find_if(lignes.begin(), lignes.end(), [&](const Bande &x) { return x.haut >= r.top() - 1; });
+        if (une != lignes.end())
+            l[une - lignes.begin()].haut = std::min(l[une - lignes.begin()].haut, r.top());
+        const auto autre = std::find_if(lignes.rbegin(), lignes.rend(), [&](const Bande &x) { return x.bas <= r.bottom() + 1; });
+        if (autre != lignes.rend())
+            l[lignes.rend() - autre - 1].bas = std::max(l[lignes.rend() - autre - 1].bas, r.bottom());
+    }
+    for (qsizetype i = 1; i < l.size();) {
+        if (l[i].haut >= l[i - 1].bas - 1) {
+            ++i;
+            continue;
+        }
+        l[i - 1] = {std::min(l[i - 1].haut, l[i].haut), std::max(l[i - 1].bas, l[i].bas), l[i].suite};
+        l.removeAt(i);
+    }
+
+    QVector<std::pair<double, double>> r;
+    double haut = l.first().haut;
+    qsizetype premiere = 0; // de la page en cours
+    for (qsizetype i = 0; i < l.size();) {
+        if (l[i].bas <= haut + hauteur) {
+            ++i;
+            continue;
+        }
+        qsizetype j = i;
+        while (j > premiere && l[j - 1].suite)
+            --j;
+        if (j == premiere)
+            j = i;
+        if (j > premiere) {
+            r.append({haut, l[j - 1].bas});
+            haut = l[j].haut;
+            premiere = i = j;
+        } else { // plus haute qu'une page : coupée malgré tout
+            r.append({haut, haut + hauteur});
+            haut += hauteur;
+        }
+    }
+    r.append({haut, l.last().bas});
+    return r;
+}
+
+int MdVue::imprimer(QPrinter &p) const
+{
+    const Theme::Papier clair;
+    p.setResolution(logicalDpiY()); // mêmes unités qu'à l'écran ; le texte et les traits restent vectoriels
+    const QSizeF page = p.pageRect(QPrinter::DevicePixel).size();
+    const double marge = HAUT;
+    MdVue v; // jamais montrée
+    v.setPalette(Theme::palettePapier());
+    v.setFont(font());
+    v.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    v.resize(int(page.width()), 100);
+    QResizeEvent taille(v.size(), {});
+    QCoreApplication::sendEvent(&v, &taille); // sinon attendue jusqu'à son affichage
+    v.m_page = page.height() - 2 * marge;
+    v.m_lisible = false;
+    v.m_zoom = 1;
+    v.m_images = m_images;
+    v.m_appels = m_appels;
+    v.m_contenu = m_contenu;
+    v.reconstruire();
+    v.document()->size(); // termine la mise en page
+
+    const auto pages = v.coupes(v.m_page);
+    QPainter g;
+    if (!g.begin(&p))
+        return -1;
+    const QPageRanges voulues = p.pageRanges();
+    int n = 0;
+    for (int i = 0; i < pages.size(); ++i) {
+        if (!voulues.isEmpty() && !voulues.contains(i + 1))
+            continue;
+        if (n++ > 0)
+            p.newPage();
+        const auto [haut, bas] = pages[i];
+        const auto *forme = v.document()->documentLayout();
+        const auto bloc = [&, forme](double y) { return v.document()->findBlock(std::max(0, forme->hitTest({page.width() / 2, y}, Qt::FuzzyHit))).position(); };
+        const Etendue visibles{bloc(haut), bloc(bas)};
+        QAbstractTextDocumentLayout::PaintContext contexte;
+        contexte.palette = v.palette();
+        contexte.clip = QRectF(0, haut, page.width(), bas - haut);
+        g.save();
+        g.translate(0, marge - haut);
+        g.setClipRect(contexte.clip);
+        v.dessinerFonds(g, visibles);
+        v.document()->documentLayout()->draw(&g, contexte);
+        v.dessinerMarques(g, visibles);
+        g.restore();
+    }
+    return g.end() ? n : -1;
 }
 
 #include "MdVue.moc"
