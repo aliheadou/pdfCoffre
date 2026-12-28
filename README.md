@@ -10,11 +10,11 @@ Un coffre réunit des dossiers quelconques du disque, sans rien y déplacer ni y
 
 Pour Ubuntu 24.04 (64 bits).
 
-1. Télécharger [pdfcoffre_0.2.0_amd64.deb](https://github.com/aliheadou/pdfCoffre/releases/download/v0.2.0/pdfcoffre_0.2.0_amd64.deb), ou choisir une autre version dans les [Releases](https://github.com/aliheadou/pdfCoffre/releases).
+1. Télécharger [pdfcoffre_0.3.0_amd64.deb](https://github.com/aliheadou/pdfCoffre/releases/download/v0.3.0/pdfcoffre_0.3.0_amd64.deb), ou choisir une autre version dans les [Releases](https://github.com/aliheadou/pdfCoffre/releases).
 2. Dans le dossier du téléchargement :
 
 ```
-sudo apt install ./pdfcoffre_0.2.0_amd64.deb
+sudo apt install ./pdfcoffre_0.3.0_amd64.deb
 ```
 
 pdfCoffre apparaît alors dans le menu des applications, et dans « Ouvrir avec » pour les PDF. Le lecteur de PDF par défaut ne change pas.
